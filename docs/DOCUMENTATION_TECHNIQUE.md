@@ -10,6 +10,9 @@ app/src/main/java/app/boostz/
     Dsp.kt              Tous les calculs audio (testables sans téléphone)
     EqEngine.kt         Envoie ces calculs aux effets Android, gère les sessions
     Models.kt, Store.kt État, réglages, profils, sauvegarde
+    EffectHealth.kt     Santé des effets et rythme des réparations (testables)
+    ProfileBook.kt      Règles des profils : noms, doublons, import (testables)
+    Pacing.kt           Application régulière des réglages pendant un geste
     Devices.kt          Sortie audio active (haut-parleur, filaire, USB, Bluetooth)
     Analyzer.kt         Visualizer : affichage (FFT) et écoute continue pour l'IA
     Spectrum.kt         FFT Android vers 32 bandes
@@ -84,7 +87,23 @@ Android n'offre aucune garantie. Trois modes, au choix dans Studio > Compatibili
 - L'annonce (`ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION`) dépend de chaque application. Les lecteurs musicaux le font souvent, les applications vidéo et les jeux rarement : pour ceux-là, essayer « Global seul ».
 - Un lecteur arrêté de force peut laisser une session fantôme : menu > Relancer le moteur.
 - Contrairement à un lecteur, BoostZ ne prend pas le focus audio : appels et notifications ne sont pas perturbés.
-- Le service vérifie toutes les 5 s que les effets répondent et les recrée si besoin (au plus toutes les 30 s). Ils sont aussi recréés à chaque changement de sortie audio.
+- Le service vérifie toutes les 5 s que les effets sont activés **et** sous notre contrôle. Après deux contrôles défectueux de suite, seuls les effets touchés sont recréés.
+- Les réparations s'espacent (30 s, puis le double à chaque fois, 10 min au plus) et s'arrêtent après six échecs : deux égaliseurs ne se reprennent pas la main sans fin. Le compteur repart à zéro après deux minutes de bon fonctionnement, un changement de sortie audio, un nouveau lecteur, ou une action de l'utilisateur.
+- Quand une autre application rend le contrôle, tous les réglages sont renvoyés : elle a pu les modifier.
+- Les effets sont aussi recréés à chaque changement de sortie audio.
+
+### Sorties audio
+
+| Sortie annoncée par Android | Groupe | Traitée comme un casque |
+|---|---|---|
+| Casque ou écouteurs filaires | Filaire | Oui |
+| Casque USB | USB | Oui |
+| Appareil USB générique (DAC, carte son) | USB | Non : il peut alimenter un casque ou des enceintes |
+| Bluetooth classique | Bluetooth | Oui, par prudence : Android ne distingue pas casque et enceinte |
+| Casque Bluetooth LE, aide auditive | Bluetooth | Oui |
+| Enceinte Bluetooth LE | Bluetooth | Non |
+
+Avant Android 8, un casque USB est annoncé comme appareil USB générique.
 
 ### Réverbération
 Android ne raccorde la réverbération qu'aux lecteurs qui s'annoncent. En mode global, elle n'a pas d'effet, et l'application le dit.

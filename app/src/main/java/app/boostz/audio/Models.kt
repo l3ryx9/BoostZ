@@ -71,7 +71,15 @@ data class EqState(
     val normalizer: Boolean = false,
     val cleanBoost: Boolean = true,     // gain avant le limiteur
     val smartId: String? = null
-)
+) {
+    /** Change une bande de l'égaliseur. null si l'indice ou la valeur est invalide : rien à appliquer. */
+    fun withBand(index: Int, db: Float): EqState? {
+        if (index !in bands.indices || db.isNaN()) return null
+        val list = bands.toMutableList()
+        list[index] = db.coerceIn(-MAX_DB, MAX_DB)
+        return copy(bands = list, customBands = list, presetName = null, smartId = null)
+    }
+}
 
 @Immutable
 data class Settings(
@@ -162,15 +170,19 @@ fun EqState.toJson(): JSONObject {
     return o
 }
 
+/** Un profil partagé peut contenir n'importe quoi. « NaN » passerait les bornes et bloquerait la sauvegarde. */
+private fun finite(v: Double, default: Double = 0.0): Float =
+    (if (v.isNaN() || v.isInfinite()) default else v).toFloat()
+
 fun eqStateFromJson(o: JSONObject): EqState {
     val arr = o.optJSONArray("bands")
     val bands = List(BAND_COUNT) { i ->
-        (arr?.optDouble(i, 0.0) ?: 0.0).toFloat().coerceIn(-MAX_DB, MAX_DB)
+        finite(arr?.optDouble(i, 0.0) ?: 0.0).coerceIn(-MAX_DB, MAX_DB)
     }
     val preset = o.optString("preset", "")
     val customArr = o.optJSONArray("custom")
     val custom = List(BAND_COUNT) { i ->
-        (customArr?.optDouble(i, 0.0) ?: 0.0).toFloat().coerceIn(-MAX_DB, MAX_DB)
+        finite(customArr?.optDouble(i, 0.0) ?: 0.0).coerceIn(-MAX_DB, MAX_DB)
     }
     // Anciennes sauvegardes et profils partagés : même nombre de décibels sur la nouvelle échelle.
     val version = o.optInt("v", 2)
@@ -188,7 +200,7 @@ fun eqStateFromJson(o: JSONObject): EqState {
         clarity = o.optBoolean("clar", false),
         customBands = custom,
         reverb = o.optInt("rev", 0).coerceIn(0, REVERB_NAMES.lastIndex),
-        balance = o.optDouble("bal", 0.0).toFloat().coerceIn(-1f, 1f),
+        balance = finite(o.optDouble("bal", 0.0)).coerceIn(-1f, 1f),
         limiter = o.optBoolean("lim", false),
         presetName = if (preset.isEmpty()) null else preset,
         virtualizer = o.optInt("virt", 0).coerceIn(0, 1000),
@@ -196,9 +208,9 @@ fun eqStateFromJson(o: JSONObject): EqState {
         rotation = o.optBoolean("rot", false),
         rotationSec = o.optInt("rotsec", 12).coerceIn(Spatial.MIN_TURN_S, Spatial.MAX_TURN_S),
         bassMode = enumOr(o.optString("bmode", ""), BassMode.ORIGINAL),
-        bassCutoff = o.optDouble("bcut", BASS_FREQ_HZ.toDouble()).toFloat().coerceIn(MIN_BASS_HZ, MAX_BASS_HZ),
-        bassTone = o.optDouble("btone", 0.0).toFloat().coerceIn(-MAX_TONE_DB, MAX_TONE_DB),
-        trebleTone = o.optDouble("ttone", 0.0).toFloat().coerceIn(-MAX_TONE_DB, MAX_TONE_DB),
+        bassCutoff = finite(o.optDouble("bcut", BASS_FREQ_HZ.toDouble()), BASS_FREQ_HZ.toDouble()).coerceIn(MIN_BASS_HZ, MAX_BASS_HZ),
+        bassTone = finite(o.optDouble("btone", 0.0)).coerceIn(-MAX_TONE_DB, MAX_TONE_DB),
+        trebleTone = finite(o.optDouble("ttone", 0.0)).coerceIn(-MAX_TONE_DB, MAX_TONE_DB),
         dynamics = enumOr(o.optString("dyn", ""), DynamicsMode.OFF),
         normalizer = o.optBoolean("norm", false),
         cleanBoost = o.optBoolean("clean", true),

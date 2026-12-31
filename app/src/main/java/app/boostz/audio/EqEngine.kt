@@ -11,6 +11,7 @@ import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import app.boostz.ai.AiTuner
@@ -91,9 +92,10 @@ object EqEngine {
     /** Sessions annoncées par les lecteurs, et un jeu d'effets par session ciblée (sous [lock]). */
     private val sessions = LinkedHashSet<Int>()
     private val fxMap = HashMap<Int, GlobalFx>()
-    @Volatile
-    private var lastRepair = 0L
-    private var dpRefusals = 0
+    private val repairGate = RepairGate()
+
+    /** Refus de suite de DynamicsProcessing, comptés session par session. */
+    private val dpRefusals = HashMap<Int, Int>()
     private var dpBlockedUntil = 0L
     private var savedState: EqState? = null
     private var savedSettings: Settings? = null
@@ -118,10 +120,7 @@ object EqEngine {
         savedState = _state.value
         savedSettings = _settings.value
         scope.launch {
-            trigger.collectLatest {
-                delay(30)
-                reconcile()
-            }
+            trigger.collectPaced(APPLY_EVERY_MS, onError = { Log.w(TAG, "Application des effets", it) }) { reconcile() }
         }
         scope.launch {
             persistTrigger.collectLatest {
@@ -179,7 +178,10 @@ object EqEngine {
         }
     }
 
-    fun setEnabled(on: Boolean) = change { it.copy(enabled = on) }
+    fun setEnabled(on: Boolean) {
+        repairGate.reset()
+        change { it.copy(enabled = on) }
+    }
 
     /** Démarre le service de premier plan seulement s'il ne tourne pas déjà. */
     fun ensureService(context: Context) {
@@ -194,28 +196,45 @@ object EqEngine {
             releaseAll()
             // Oublie aussi les sessions d'un lecteur tué sans avoir annoncé sa fermeture.
             sessions.clear()
+            dpRefusals.clear()
+            dpBlockedUntil = 0L
         }
+        repairGate.reset()
         requestApply()
     }
 
     /**
-     * Recrée les effets s'ils ne répondent plus (redémarrage du serveur audio, incompatibilité
-     * passagère). Appelé par le service, au plus une tentative toutes les 30 secondes.
+     * Recrée les effets qui ne répondent plus ou dont une autre application a pris le contrôle.
+     * Appelé toutes les 5 secondes par le service ; [RepairGate] espace et limite les réparations.
+     * Seuls les effets défectueux sont recréés : les autres sessions ne sont pas interrompues.
      */
     fun checkHealth() {
         if (!_state.value.enabled) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastRepair < REPAIR_EVERY_MS) return
         scope.launch {
-            val dead = synchronized(lock) {
-                val broken = fxMap.values.any { !it.healthy() }
-                if (broken) releaseAll()
-                broken
+            try {
+                repairGate.check(SystemClock::elapsedRealtime, ::hasBrokenEffect, ::repairBrokenEffects)
+            } catch (e: Exception) {
+                Log.w(TAG, "Réparation des effets", e)
             }
-            if (dead) {
-                lastRepair = now
-                requestApply()
+        }
+    }
+
+    private fun hasBrokenEffect(): Boolean = synchronized(lock) { fxMap.values.any { !it.healthy() } }
+
+    private fun repairBrokenEffects() {
+        try {
+            synchronized(lock) {
+                val iter = fxMap.values.iterator()
+                while (iter.hasNext()) {
+                    val fx = iter.next()
+                    if (!fx.healthy()) {
+                        fx.release()
+                        iter.remove()
+                    }
+                }
             }
+        } finally {
+            requestApply()
         }
     }
 
@@ -227,16 +246,24 @@ object EqEngine {
         val added = synchronized(lock) {
             val new = sessions.add(id)
             // Le récepteur est public : on borne le nombre de sessions suivies.
-            while (sessions.size > MAX_SESSIONS) sessions.remove(sessions.first())
+            while (sessions.size > MAX_SESSIONS) forgetSession(sessions.first())
             new
         }
-        if (added) requestApply()
+        if (added) {
+            repairGate.reset()
+            requestApply()
+        }
     }
 
     /** Un lecteur ferme sa session audio : on libère les effets qui y étaient attachés. */
     fun closeSession(id: Int) {
-        val removed = synchronized(lock) { sessions.remove(id) }
+        val removed = synchronized(lock) { forgetSession(id) }
         if (removed) requestApply()
+    }
+
+    private fun forgetSession(id: Int): Boolean {
+        dpRefusals.remove(id)
+        return sessions.remove(id)
     }
 
     fun playerSession(): Int? = synchronized(lock) { sessions.lastOrNull() }
@@ -253,6 +280,7 @@ object EqEngine {
             _deviceProfiles.value.firstOrNull { it.key == device.key }
                 ?.let { applyDeviceProfile(it, automatic = true) }
         }
+        repairGate.reset()
         // Certains appareils détachent les effets au changement de sortie : on les recrée.
         scope.launch {
             synchronized(lock) { releaseAll() }
@@ -262,8 +290,13 @@ object EqEngine {
 
     fun saveDeviceProfile(key: String, label: String) {
         val snapshot = _state.value.copy(enabled = false)
-        _deviceProfiles.update { list -> list.filter { it.key != key } + DeviceProfile(key, label, snapshot) }
-        store.saveDeviceProfiles(_deviceProfiles.value)
+        editDeviceProfiles { list -> list.filter { it.key != key } + DeviceProfile(key, label, snapshot) }
+    }
+
+    private fun editDeviceProfiles(block: (List<DeviceProfile>) -> List<DeviceProfile>) = synchronized(profilesLock) {
+        val next = block(_deviceProfiles.value)
+        _deviceProfiles.value = next
+        store.saveDeviceProfiles(next)
     }
 
     /** Une application automatique (branchement d'un casque) n'augmente jamais le boost de volume. */
@@ -281,14 +314,15 @@ object EqEngine {
     }
 
     fun deleteDeviceProfile(key: String) {
-        _deviceProfiles.update { list -> list.filter { it.key != key } }
-        store.saveDeviceProfiles(_deviceProfiles.value)
+        editDeviceProfiles { list -> list.filter { it.key != key } }
     }
 
     // ------------------------------------------------------------ état audio
 
     private fun change(block: (EqState) -> EqState) {
         _bypass.value = false
+        // L'utilisateur touche au son alors qu'une autre application tient les effets : on retente.
+        if (_status.value.controlLost) repairGate.reset()
         _state.update(block)
         requestApply()
         requestPersist()
@@ -327,10 +361,10 @@ object EqEngine {
         }
     }
 
-    fun setBand(index: Int, db: Float) = manual { s ->
-        val list = s.bands.toMutableList()
-        list[index] = db.coerceIn(-MAX_DB, MAX_DB)
-        s.copy(bands = list, customBands = list, presetName = null, smartId = null)
+    /** Sans effet si la bande n'existe pas ou si la valeur n'est pas un nombre. */
+    fun setBand(index: Int, db: Float) {
+        if (_state.value.withBand(index, db) == null) return
+        manual { it.withBand(index, db) ?: it }
     }
 
     /** Revient au réglage « Personnalisé » (dernière courbe faite à la main). */
@@ -405,12 +439,19 @@ object EqEngine {
 
     // ------------------------------------------------------------ profils
 
+    private val profilesLock = Any()
+
+    /** Modifie la liste et la sauvegarde d'un seul tenant. false si [block] refuse (null). */
+    private fun editProfiles(block: (List<Profile>) -> List<Profile>?): Boolean = synchronized(profilesLock) {
+        val next = block(_profiles.value) ?: return@synchronized false
+        _profiles.value = next
+        store.saveProfiles(next)
+        true
+    }
+
     fun saveProfile(name: String) {
-        val n = name.trim().take(MAX_NAME)
-        if (n.isEmpty()) return
         val snapshot = _state.value.copy(enabled = false, presetName = null)
-        _profiles.update { list -> list.filter { it.name != n } + Profile(n, snapshot) }
-        store.saveProfiles(_profiles.value)
+        editProfiles { ProfileBook.save(it, name, snapshot) }
     }
 
     fun applyProfile(p: Profile) = manual { cur ->
@@ -421,18 +462,11 @@ object EqEngine {
     }
 
     fun deleteProfile(name: String) {
-        _profiles.update { list -> list.filter { it.name != name } }
-        store.saveProfiles(_profiles.value)
+        editProfiles { ProfileBook.delete(it, name) }
     }
 
-    /** false si le nom est vide ou déjà pris. */
-    fun renameProfile(old: String, new: String): Boolean {
-        val n = new.trim().take(MAX_NAME)
-        if (n.isEmpty() || _profiles.value.any { it.name == n }) return false
-        _profiles.update { list -> list.map { if (it.name == old) Profile(n, it.state) else it } }
-        store.saveProfiles(_profiles.value)
-        return true
-    }
+    /** false si le profil n'existe pas, ou si le nom est vide, inchangé ou déjà pris. */
+    fun renameProfile(old: String, new: String): Boolean = editProfiles { ProfileBook.rename(it, old, new) }
 
     fun exportProfile(p: Profile): String =
         JSONObject().put("boostz", 1).put("name", p.name).put("state", p.state.toJson()).toString()
@@ -442,14 +476,9 @@ object EqEngine {
         require(text.length <= 4000)
         val o = JSONObject(text.substring(text.indexOf('{')))
         require(o.getInt("boostz") == 1)
-        val base = o.getString("name").trim().take(MAX_NAME).ifEmpty { "Import" }
-        var name = base
-        var i = 2
-        while (_profiles.value.any { it.name == name }) name = "$base ${i++}"
         val state = eqStateFromJson(o.getJSONObject("state"))
             .copy(enabled = false, presetName = null)
-        _profiles.update { it + Profile(name, state) }
-        store.saveProfiles(_profiles.value)
+        editProfiles { ProfileBook.import(it, o.getString("name"), state) }
     }.isSuccess
 
     // ------------------------------------------------------------ application
@@ -477,11 +506,11 @@ object EqEngine {
                     }
                 }
                 val loudDb = Dsp.loudnessDb(s.loudness)
-                val headphones = Devices.current.value.isHeadphones
+                val output = Devices.current.value
                 for (id in targets) {
                     val fx = fxMap.getOrPut(id) { GlobalFx(id) }
-                    fx.applyState(s, loudDb, headphones, phase)
-                    if (fx.dpRefused) onDynamicsRefused(id)
+                    fx.applyState(s, loudDb, output, phase)
+                    if (fx.dpRefused) onDynamicsRefused(id) else dpRefusals.remove(id)
                 }
             }
             publishStatus()
@@ -493,7 +522,7 @@ object EqEngine {
 
     /** Fait tourner le son d'un petit pas ([elapsedMs] depuis le précédent). Appelé par le service. */
     fun spin(elapsedMs: Long) {
-        val s = _state.value
+        val s = Dsp.entitled(_state.value, Edition.entitled.value)
         if (!s.enabled || !s.rotation || _bypass.value) return
         phase = (phase + elapsedMs / 1000f / s.rotationSec) % 1f
         synchronized(lock) { fxMap.values.forEach { it.applyRotation(s, phase) } }
@@ -505,9 +534,10 @@ object EqEngine {
      */
     private fun onDynamicsRefused(session: Int) {
         fxMap.remove(session)?.release()
-        dpRefusals++
-        if (dpRefusals >= 3) {
-            dpRefusals = 0
+        val count = (dpRefusals[session] ?: 0) + 1
+        dpRefusals[session] = count
+        if (count >= 3) {
+            dpRefusals.clear()
             dpBlockedUntil = SystemClock.elapsedRealtime() + DP_BLOCK_MS
         }
         requestApply()
@@ -524,7 +554,7 @@ object EqEngine {
                 virtualizer = f.virt != null,
                 reverb = f.rev != null && GLOBAL_SESSION !in fxMap,
                 globalMode = GLOBAL_SESSION in fxMap,
-                controlLost = f.controlLost,
+                controlLost = fxMap.values.any { it.controlLost },
                 playerSessions = sessions.size
             )
         }
@@ -543,10 +573,14 @@ object EqEngine {
         var controlLost = false
         var dpRefused = false
 
-        /** Faux si l'effet principal est mort (redémarrage du serveur audio, par exemple). */
+        /** Vrai quand le contrôle vient de nous être rendu : l'autre application a pu tout changer. */
+        @Volatile
+        private var resync = false
+
+        /** Faux si l'effet principal est mort, coupé, ou tenu par une autre application. */
         fun healthy(): Boolean {
             val main = dp ?: eq ?: return false
-            return runCatching { controlLost || main.enabled }.getOrDefault(false)
+            return EffectHealth.isHealthy({ main.hasControl() }, { main.enabled })
         }
         private var created = false
 
@@ -560,26 +594,45 @@ object EqEngine {
         private var lastBassStrength = -1
         private var lastLoudMb = Int.MIN_VALUE
         private var lastReverb = -1
-        private var lastVirt: Pair<Int, Boolean>? = null
+        private var lastVirt: Pair<Int, Int>? = null
 
         fun applyRotation(s: EqState, phase: Float) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
             // Pas encore réglé une première fois : applyState s'en charge.
             if (lastPost[0] == null) return
+            if (controlLost) return
             dp?.let { d -> runCatching { applyPostEq(d as DynamicsProcessing, s, Dsp.eqCurve(s), phase) } }
         }
 
-        fun applyState(s: EqState, loudDb: Float, headphones: Boolean, phase: Float) {
+        /** Oublie ce qui a été envoyé : tout sera renvoyé à la prochaine application. */
+        private fun forgetSent() {
+            lastPre = null
+            lastMbc = null
+            lastInput = Float.NaN
+            lastPost.fill(null)
+            lastLimiter.fill(null)
+            lastEqBands = null
+        }
+
+        fun applyState(s: EqState, loudDb: Float, output: OutputDevice, phase: Float) {
             if (!created) {
                 created = true
                 create()
             }
+            if (resync) {
+                resync = false
+                forgetSent()
+                runCatching { (dp ?: eq)?.setEnabled(true) }
+            }
+            dpRefused = false
             val bands = Dsp.eqCurve(s)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                dp?.let { d ->
-                    dpRefused = runCatching { applyDp(d as DynamicsProcessing, s, bands, loudDb, phase) }.isFailure
-                    if (!dpRefused) dpRefusals = 0
+                if (!controlLost) dp?.let { d ->
+                    val failed = runCatching { applyDp(d as DynamicsProcessing, s, bands, loudDb, phase) }.isFailure
+                    // Sans le contrôle, Android refuse tout réglage : ce n'est pas une incompatibilité.
+                    controlLost = failed && runCatching { !d.hasControl() }.getOrDefault(false)
+                    dpRefused = failed && !controlLost
                 }
             }
             eq?.let { e ->
@@ -623,15 +676,13 @@ object EqEngine {
             virt?.let { v ->
                 runCatching {
                     val strength = Spatial.virtualizer(s.spatialMode, s.virtualizer)
-                    val key = strength to headphones
+                    val mode = virtualizerMode(output)
+                    val key = strength to mode
                     if (lastVirt != key) {
                         if (v.strengthSupported) v.setStrength(strength.toShort())
                         v.setEnabled(strength > 0)
                         if (strength > 0) {
-                            // Casque : rendu binaural. Haut-parleurs : rendu transaural. Sinon, au choix d'Android.
-                            val wanted = if (headphones) Virtualizer.VIRTUALIZATION_MODE_BINAURAL
-                            else Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
-                            if (!v.forceVirtualizationMode(wanted)) {
+                            if (!v.forceVirtualizationMode(mode)) {
                                 v.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO)
                             }
                         }
@@ -641,6 +692,26 @@ object EqEngine {
             }
         }
 
+        /** Casque : rendu binaural. Haut-parleurs : transaural. Sortie USB inconnue : au choix d'Android. */
+        private fun virtualizerMode(output: OutputDevice): Int = when {
+            output.isHeadphones -> Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+            output.isSpeaker -> Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
+            else -> Virtualizer.VIRTUALIZATION_MODE_AUTO
+        }
+
+        /**
+         * Allume l'effet ; s'il refuse, le libère aussitôt au lieu de laisser traîner un effet inutile.
+         * Sans le contrôle, le refus est normal : l'effet est gardé, Android nous le rendra peut-être.
+         */
+        private fun <T : AudioEffect> T.switchedOn(): T {
+            val ok = runCatching { setEnabled(true) == AudioEffect.SUCCESS || !hasControl() }.getOrDefault(false)
+            if (!ok) {
+                runCatching { release() }
+                error("effet refusé")
+            }
+            return this
+        }
+
         private fun create() {
             val blocked = SystemClock.elapsedRealtime() < dpBlockedUntil
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !blocked) {
@@ -648,11 +719,7 @@ object EqEngine {
             }
             if (dp == null) {
                 // Sans DynamicsProcessing : effets système classiques (même priorité que l'original).
-                eq = runCatching {
-                    val e = Equalizer(PRIORITY, session)
-                    e.setEnabled(true)
-                    e
-                }.getOrNull()
+                eq = runCatching { Equalizer(PRIORITY, session).switchedOn() }.getOrNull()
                 bass = runCatching { BassBoost(PRIORITY, session) }.getOrNull()
                 loud = runCatching { LoudnessEnhancer(session) }.getOrNull()
             }
@@ -662,8 +729,10 @@ object EqEngine {
                 runCatching {
                     main.setControlStatusListener { _, hasControl ->
                         controlLost = !hasControl
+                        if (hasControl) resync = true
                         EqEngine.requestApply()
                     }
+                    controlLost = !main.hasControl()
                 }
             }
         }
@@ -678,9 +747,7 @@ object EqEngine {
                 true, BAND_COUNT,       // post-égaliseur : 10 bandes
                 true                    // limiteur
             ).build()
-            val d = DynamicsProcessing(PRIORITY, session, config)
-            d.setEnabled(true)
-            return d
+            return DynamicsProcessing(PRIORITY, session, config).switchedOn()
         }
 
         @RequiresApi(Build.VERSION_CODES.P)
@@ -802,6 +869,6 @@ object EqEngine {
     private const val MAX_SESSIONS = 8
     private const val BYPASS_MS = 10_000L
     private const val DP_BLOCK_MS = 10 * 60_000L
-    private const val REPAIR_EVERY_MS = 30_000L
-    private const val MAX_NAME = 30
+    private const val APPLY_EVERY_MS = 30L
+    private const val TAG = "BoostZ-Engine"
 }

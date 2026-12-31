@@ -108,6 +108,8 @@ object HearingMonitor {
         }
         if (breakDue) {
             val count = minutes / settings.breakMinutes
+            // Intervalle allongé en cours de route : on repart du nouveau compte.
+            breaksAlerted = minOf(breaksAlerted, count)
             if (count > breaksAlerted) {
                 breaksAlerted = count
                 warn(app, Warning(WarningKind.BREAK, false))

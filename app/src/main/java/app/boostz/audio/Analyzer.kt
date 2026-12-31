@@ -36,6 +36,7 @@ object Analyzer {
     val available: StateFlow<Boolean> = _available.asStateFlow()
 
     private var visualizer: Visualizer? = null
+    @Volatile
     private var displays = 0
     private var holders = 0
     private var recording = false
@@ -131,7 +132,8 @@ object Analyzer {
     private val listener = object : Visualizer.OnDataCaptureListener {
         override fun onWaveFormDataCapture(vis: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
         override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, samplingRate: Int) {
-            if (vis == null || fft == null) return
+            // Une dernière mesure peut arriver après la fermeture de l'écran : elle resterait affichée.
+            if (vis == null || fft == null || displays == 0) return
             val m = Visualizer.MeasurementPeakRms()
             val ok = runCatching { vis.getMeasurementPeakRms(m) == Visualizer.SUCCESS }.getOrDefault(false)
             _frame.value = SpectrumFrame(

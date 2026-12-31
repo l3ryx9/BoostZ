@@ -143,6 +143,8 @@ object AiSound {
         val app = context.applicationContext
         val audio = app.getSystemService(AudioManager::class.java) ?: return
         val song = SongAverage()
+        // Après un redémarrage du téléphone, l'application n'a pas encore été ouverte.
+        NowPlaying.start(app)
         var title = NowPlaying.track.value?.title
         var held = false
         try {
@@ -171,6 +173,11 @@ object AiSound {
                 }
                 if (h.weights == null) {
                     _state.update { it.copy(phase = AiPhase.NO_SIGNAL) }
+                    delay(IDLE_MS)
+                    continue
+                }
+                // L'utilisateur vient de reprendre la main pendant l'écoute : son réglage reste.
+                if (!EqEngine.settings.value.aiAuto) {
                     delay(IDLE_MS)
                     continue
                 }

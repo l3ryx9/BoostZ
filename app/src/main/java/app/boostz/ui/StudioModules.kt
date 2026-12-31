@@ -53,6 +53,7 @@ import app.boostz.audio.DynamicsMode
 import app.boostz.audio.EqEngine
 import app.boostz.audio.MAX_BASS_HZ
 import app.boostz.audio.MIN_BASS_HZ
+import app.boostz.audio.OutputDevice
 import app.boostz.audio.Profile
 import app.boostz.audio.SMART_PROFILES
 import app.boostz.audio.Spatial
@@ -178,7 +179,7 @@ private fun SurroundModule() {
                 EqEngine.setVirtualizer((it * 1000f).roundToInt())
             }
         }
-        InfoRow(tr(K.DEV_CURRENT), deviceLabel(device.kind, device.name), if (device.isHeadphones) Lime else Warn)
+        InfoRow(tr(K.DEV_CURRENT), deviceLabel(device), if (device.isHeadphones) Lime else Warn)
         if (noVirtualizer) {
             Spacer(Modifier.height(8.dp))
             Note(tr(K.SP_PARTIAL))
@@ -290,14 +291,15 @@ private fun DynamicsModule() {
 // ------------------------------------------------------------ Headphone Optimizer
 
 @Composable
-private fun deviceLabel(kind: DeviceKind, name: String): String {
-    val base = when (kind) {
+private fun deviceLabel(device: OutputDevice): String {
+    val base = when (device.kind) {
         DeviceKind.SPEAKER -> tr(K.DEV_SPEAKER)
         DeviceKind.WIRED -> tr(K.DEV_WIRED)
-        DeviceKind.USB -> tr(K.DEV_USB)
+        // DAC, carte son : rien ne dit que c'est un casque.
+        DeviceKind.USB -> if (device.isHeadphones) tr(K.DEV_USB) else "USB"
         DeviceKind.BLUETOOTH -> tr(K.DEV_BT)
     }
-    return if (name.isBlank() || kind == DeviceKind.WIRED) base else "$base · $name"
+    return if (device.name.isBlank() || device.kind == DeviceKind.WIRED) base else "$base · ${device.name}"
 }
 
 @Composable
@@ -306,7 +308,7 @@ private fun HeadphonesModule() {
     val saved by EqEngine.deviceProfiles.collectAsStateWithLifecycle()
     val settings by EqEngine.settings.collectAsStateWithLifecycle()
     val ensureOn = rememberEnsureOn()
-    val label = deviceLabel(device.kind, device.name)
+    val label = deviceLabel(device)
 
     GlassCard {
         InfoRow(tr(K.DEV_CURRENT), label)

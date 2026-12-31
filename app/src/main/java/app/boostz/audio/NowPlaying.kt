@@ -1,5 +1,7 @@
 package app.boostz.audio
 
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -7,6 +9,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationManagerCompat
 import app.boostz.service.MediaListener
@@ -47,7 +50,13 @@ object NowPlaying {
         val app = context.applicationContext
         val ok = hasAccess(app)
         _access.value = ok
-        if (!ok) return
+        if (!ok) {
+            // Autorisation retirée : ne garde ni l'ancien titre ni l'écoute des lecteurs.
+            manager?.let { m -> runCatching { m.removeOnActiveSessionsChangedListener(sessionsListener) } }
+            manager = null
+            attach(emptyList())
+            return
+        }
         val cn = ComponentName(app, MediaListener::class.java)
         val m = manager ?: app.getSystemService(MediaSessionManager::class.java) ?: return
         runCatching {
@@ -64,12 +73,23 @@ object NowPlaying {
         val c = current ?: return
         val pending = c.sessionActivity
         if (pending != null) {
-            runCatching { pending.send() }
+            runCatching { send(context, pending) }
             return
         }
         context.packageManager.getLaunchIntentForPackage(c.packageName)?.let {
             runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
+    }
+
+    /** Depuis Android 14, l'application visible doit accepter explicitement que le lecteur s'ouvre. */
+    private fun send(context: Context, pending: PendingIntent) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            pending.send()
+            return
+        }
+        val options = ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        pending.send(context, 0, null, null, null, null, options.toBundle())
     }
 
     /** Ouvre l'écran système pour autoriser la lecture du titre en cours. */

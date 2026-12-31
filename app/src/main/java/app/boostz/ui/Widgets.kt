@@ -125,7 +125,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.silverThumb(c: Offs
 }
 
 private fun yToDb(y: Float, height: Float, pad: Float): Float {
-    val t = ((y - pad) / (height - 2f * pad)).coerceIn(0f, 1f)
+    val t = ((y - pad) / (height - 2f * pad).coerceAtLeast(1f)).coerceIn(0f, 1f)
     var db = MAX_DB - 2f * MAX_DB * t
     db = (db * 2f).roundToInt() / 2f
     if (abs(db) < 0.4f) db = 0f
@@ -200,7 +200,7 @@ fun EqBandSlider(
 @Composable
 fun LimeSlider(value: Float, modifier: Modifier = Modifier, label: String = "", onChange: (Float) -> Unit) {
     val current by rememberUpdatedState(onChange)
-    fun xToValue(x: Float, width: Float, pad: Float) = ((x - pad) / (width - 2f * pad)).coerceIn(0f, 1f)
+    fun xToValue(x: Float, width: Float, pad: Float) = ((x - pad) / (width - 2f * pad).coerceAtLeast(1f)).coerceIn(0f, 1f)
     Canvas(
         modifier
             .fillMaxWidth()

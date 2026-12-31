@@ -25,6 +25,8 @@ Booster de volume et de basses, égaliseur et studio audio pour Android (Kotlin 
 2. L'onglet **Actions** lance les tests puis la compilation, et publie l'APK dans **Releases**.
 3. Le code d'achat et de publicité est conservé à part, dans `app/src/commerciale`. Pour l'utiliser plus tard : **Actions > Build & Release APK > Run workflow**, cochez « Édition commerciale ».
 
+Dans un terminal équipé du SDK Android 36 et de Java 17 : `./gradlew testLibreReleaseUnitTest assembleLibreRelease`.
+
 ## Vérifier la compatibilité (sans PC)
 
 **Actions > Compatibilité Android 6 à 16 > Run workflow** : installe et parcourt l'application sur six Android émulés, dont deux sans services Google. Le résumé indique réussite ou plantage, et les captures d'écran sont à télécharger en bas de la page.
@@ -32,6 +34,4 @@ Booster de volume et de basses, égaliseur et studio audio pour Android (Kotlin 
 ## Documentation
 
 - `docs/DOCUMENTATION_TECHNIQUE.md` : architecture, moteur audio, limites d'Android, monétisation, IA.
-- `docs/RAPPORT_MODIFICATIONS.md` : ce qui a changé.
 - `docs/LICENCES_TIERCES.md` : modèle d'IA et extraits de test.
-- `docs/RAPPORT_TESTS.md` : ce qui a été testé, et la liste à vérifier sur téléphone.

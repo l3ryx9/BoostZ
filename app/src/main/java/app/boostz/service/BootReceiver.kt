@@ -19,6 +19,8 @@ class BootReceiver : BroadcastReceiver() {
             EqEngine.setPower(app, true)
         } else {
             EqEngine.setEnabled(false)
+            // Android peut arrêter le processus dès la fin de ce récepteur : on écrit tout de suite.
+            EqEngine.flush()
         }
     }
 }

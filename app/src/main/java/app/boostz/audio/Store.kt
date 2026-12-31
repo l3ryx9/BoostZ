@@ -4,6 +4,10 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Lit chaque élément séparément : un profil abîmé est ignoré, les autres sont gardés. */
+fun <T : Any> readEach(arr: JSONArray, read: (JSONObject) -> T): List<T> =
+    (0 until arr.length()).mapNotNull { i -> runCatching { read(arr.getJSONObject(i)) }.getOrNull() }
+
 /** Sauvegarde locale (SharedPreferences) de l'état, des réglages et des profils. */
 class Store(context: Context) {
     private val sp = context.getSharedPreferences("boostz", Context.MODE_PRIVATE)
@@ -29,11 +33,7 @@ class Store(context: Context) {
     fun loadProfiles(): List<Profile> {
         val raw = sp.getString("profiles", null) ?: return emptyList()
         return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) { i ->
-                val o = arr.getJSONObject(i)
-                Profile(o.getString("name"), eqStateFromJson(o.getJSONObject("state")))
-            }
+            readEach(JSONArray(raw)) { o -> Profile(o.getString("name"), eqStateFromJson(o.getJSONObject("state"))) }
         }.getOrDefault(emptyList())
     }
 
@@ -51,9 +51,7 @@ class Store(context: Context) {
     fun loadDeviceProfiles(): List<DeviceProfile> {
         val raw = sp.getString("devices", null) ?: return emptyList()
         return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) { i ->
-                val o = arr.getJSONObject(i)
+            readEach(JSONArray(raw)) { o ->
                 DeviceProfile(o.getString("key"), o.getString("label"), eqStateFromJson(o.getJSONObject("state")))
             }
         }.getOrDefault(emptyList())

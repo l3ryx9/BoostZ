@@ -16,7 +16,48 @@ enum class DeviceKind { SPEAKER, WIRED, USB, BLUETOOTH }
 @Immutable
 data class OutputDevice(val kind: DeviceKind, val name: String, val type: Int) {
     val key: String get() = "${kind.name}:$name"
-    val isHeadphones: Boolean get() = kind != DeviceKind.SPEAKER
+
+    /** Vrai seulement si Android annonce un casque ou des écouteurs. */
+    val isHeadphones: Boolean get() = DeviceTypes.isHeadphones(type)
+
+    /** Vrai si l'on est sûr que le son sort dans la pièce. Une sortie USB générique n'est ni l'un ni l'autre. */
+    val isSpeaker: Boolean get() = kind == DeviceKind.SPEAKER || type == DeviceTypes.BLE_SPEAKER
+}
+
+/**
+ * Classement des sorties audio d'Android. Calculs purs : les constantes récentes sont recopiées dans
+ * l'application à la compilation, un ancien Android n'annonce simplement jamais ces types.
+ */
+object DeviceTypes {
+    const val BLE_HEADSET = 26 // AudioDeviceInfo.TYPE_BLE_HEADSET, API 31
+    const val BLE_SPEAKER = 27 // AudioDeviceInfo.TYPE_BLE_SPEAKER, API 31
+    private const val HEARING_AID = 23 // AudioDeviceInfo.TYPE_HEARING_AID, API 28
+
+    /** Ordre de priorité habituel du routage Android ; dans un groupe, le type le plus précis d'abord. */
+    private val PRIORITY = listOf(
+        DeviceKind.BLUETOOTH to listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, BLE_HEADSET, HEARING_AID, BLE_SPEAKER),
+        DeviceKind.USB to listOf(AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE),
+        DeviceKind.WIRED to listOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET)
+    )
+
+    /**
+     * TYPE_USB_DEVICE est exclu : un DAC ou une carte son peut alimenter un casque comme des enceintes.
+     * Le Bluetooth classique est gardé : Android ne dit pas si c'est un casque ou une enceinte.
+     */
+    fun isHeadphones(type: Int): Boolean = when (type) {
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        BLE_HEADSET, HEARING_AID -> true
+        else -> false
+    }
+
+    /** Sortie la plus probable parmi les types branchés, ou null s'il ne reste que le haut-parleur. */
+    fun active(types: List<Int>): Pair<DeviceKind, Int>? {
+        for ((kind, wanted) in PRIORITY) {
+            wanted.firstOrNull { it in types }?.let { return kind to it }
+        }
+        return null
+    }
 }
 
 /** Suit la sortie audio active (haut-parleur, filaire, USB, Bluetooth). */
@@ -46,19 +87,9 @@ object Devices {
 
     private fun detect(am: AudioManager): OutputDevice {
         val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        // Ordre de priorité habituel du routage Android.
-        val order = listOf(
-            DeviceKind.BLUETOOTH to intArrayOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, TYPE_BLE_HEADSET, TYPE_BLE_SPEAKER),
-            DeviceKind.USB to intArrayOf(AudioDeviceInfo.TYPE_USB_HEADSET),
-            DeviceKind.WIRED to intArrayOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET)
-        )
-        for ((kind, types) in order) {
-            val d = outputs.firstOrNull { it.type in types } ?: continue
-            return OutputDevice(kind, d.productName?.toString().orEmpty().take(40), d.type)
-        }
-        return OutputDevice(DeviceKind.SPEAKER, "", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val (kind, type) = DeviceTypes.active(outputs.map { it.type })
+            ?: return OutputDevice(DeviceKind.SPEAKER, "", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val name = outputs.firstOrNull { it.type == type }?.productName?.toString().orEmpty().take(40)
+        return OutputDevice(kind, name, type)
     }
-
-    private const val TYPE_BLE_HEADSET = 26 // AudioDeviceInfo, API 31
-    private const val TYPE_BLE_SPEAKER = 27
 }
