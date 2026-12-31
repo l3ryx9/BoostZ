@@ -1,8 +1,6 @@
 package app.boostz.service
 
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
@@ -10,17 +8,35 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import app.boostz.MainActivity
 import app.boostz.R
 import app.boostz.I18n
 import app.boostz.K
+import app.boostz.ai.AiSound
 import app.boostz.audio.EqEngine
+import app.boostz.compat.Notifs
+import app.boostz.get
+import app.boostz.hearing.HearingMonitor
+import app.boostz.money.Premium
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /** Garde le processus (et donc les effets audio) en vie tant que le moteur est allumé. */
 class EqService : Service() {
 
     private val sessionReceiver = AudioSessionReceiver()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -31,11 +47,29 @@ class EqService : Service() {
         ContextCompat.registerReceiver(
             this, sessionReceiver, AudioSessionReceiver.filter(), ContextCompat.RECEIVER_EXPORTED
         )
+        // IA automatique : seulement si l'option, le moteur et l'accès Premium sont actifs.
+        scope.launch {
+            combine(EqEngine.settings, EqEngine.state, Premium.entitled) { settings, state, premium ->
+                settings.aiAuto && state.enabled && premium
+            }.distinctUntilChanged().collectLatest { on ->
+                if (on) AiSound.autoLoop(applicationContext)
+            }
+        }
+        // Toutes les 5 s : protection auditive (sans capture audio) et contrôle du moteur.
+        EqEngine.init(applicationContext)
+        scope.launch {
+            while (isActive) {
+                HearingMonitor.tick(applicationContext)
+                EqEngine.checkHealth()
+                delay(5_000)
+            }
+        }
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(sessionReceiver) }
         running = false
+        scope.cancel()
         EqEngine.flush()
         super.onDestroy()
     }
@@ -45,7 +79,7 @@ class EqService : Service() {
 
         if (intent?.action == ACTION_STOP) {
             EqEngine.setEnabled(false)
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -59,10 +93,7 @@ class EqService : Service() {
     }
 
     private fun goForeground() {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, I18n.get(K.NOTIF_CHANNEL), NotificationManager.IMPORTANCE_LOW)
-        )
+        Notifs.channel(this, CHANNEL_ID, I18n.get(K.NOTIF_CHANNEL), NotificationManagerCompat.IMPORTANCE_LOW)
 
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
@@ -80,6 +111,7 @@ class EqService : Service() {
             .setContentTitle("BoostZ")
             .setContentText(modeText)
             .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW) // Android 6 et 7, sans canaux
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(open)

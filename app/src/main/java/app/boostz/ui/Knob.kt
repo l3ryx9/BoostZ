@@ -37,6 +37,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
@@ -122,6 +128,12 @@ fun BigKnob(
     Box(
         modifier = modifier
             .aspectRatio(1f)
+            .semantics {
+                contentDescription = title.replace('\n', ' ')
+                stateDescription = valueText
+                progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(0f, 1f), 0f..1f)
+                setProgress { latestChange(it.coerceIn(0f, 1f)); true }
+            }
             .pointerInput(Unit) {
                 var acc = 0f
                 var last = 0f
@@ -272,17 +284,19 @@ fun BigKnob(
                 }
         )
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-            Text(
-                title,
-                fontSize = 13.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                textAlign = TextAlign.Center
-            )
-            Text(valueText, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Lime)
+        CapFontScale {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                Text(
+                    title,
+                    fontSize = 13.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+                Text(valueText, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Lime)
+            }
         }
     }
 }

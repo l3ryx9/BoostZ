@@ -4,6 +4,11 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      premium_preview:
+        description: "APK de test : Premium débloqué sans achat (ne pas publier)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # nécessaire pour créer la release GitHub
@@ -21,13 +26,30 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.9
+          gradle-version: 8.11.1
 
-      # Clé de signature générée aléatoirement à chaque build (mot de passe aléatoire, jamais stocké).
-      - name: Générer une clé de signature aléatoire
+      # Clé stable si les secrets KEYSTORE_* existent (obligatoire pour le Play Store),
+      # sinon clé aléatoire à chaque build (mot de passe aléatoire, jamais stocké).
+      - name: Préparer la clé de signature
         shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KS="$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+            {
+              echo "STABLE_KEY=true"
+              echo "BOOSTZ_KEYSTORE=$KS"
+              echo "BOOSTZ_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "BOOSTZ_KEY_ALIAS=$KEY_ALIAS"
+              echo "BOOSTZ_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            exit 0
+          fi
           PW="$(openssl rand -hex 24)"
           ALIAS="boostz$(openssl rand -hex 4)"
           echo "::add-mask::$PW"
@@ -42,11 +64,28 @@ jobs:
             echo "BOOSTZ_KEY_PASSWORD=$PW"
           } >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      - name: Tests unitaires puis APK release
         shell: bash
+        env:
+          ORG_GRADLE_PROJECT_ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          ORG_GRADLE_PROJECT_ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
+          ORG_GRADLE_PROJECT_ADMOB_INTERSTITIAL_ID: ${{ secrets.ADMOB_INTERSTITIAL_ID }}
+          ORG_GRADLE_PROJECT_ADMOB_REWARDED_ID: ${{ secrets.ADMOB_REWARDED_ID }}
+          ORG_GRADLE_PROJECT_PLAY_LICENSE_KEY: ${{ secrets.PLAY_LICENSE_KEY }}
+          ORG_GRADLE_PROJECT_BOOSTZ_PREMIUM_PREVIEW: ${{ inputs.premium_preview == true }}
         run: |
           set -o pipefail
-          gradle assembleRelease --no-daemon 2>&1 | tee build.log
+          TASKS="testReleaseUnitTest assembleRelease"
+          # Fichier .aab pour la Play Console : seulement avec une clé stable.
+          if [ "$STABLE_KEY" = "true" ]; then TASKS="$TASKS bundleRelease"; fi
+          gradle $TASKS --no-daemon 2>&1 | tee build.log
+
+      - name: Fichier pour la Play Console (.aab)
+        if: env.STABLE_KEY == 'true' && inputs.premium_preview != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoostZ-play-store-aab
+          path: app/build/outputs/bundle/release/app-release.aab
 
       # En cas d'échec : les vraies erreurs s'affichent en haut de la page du build (onglet Summary).
       - name: Résumé des erreurs
@@ -56,7 +95,7 @@ jobs:
           {
             echo "## Erreurs du build"
             echo '```'
-            grep -E "^e: |error:|AAPT|What went wrong|^> |Unresolved|Could not|R8" build.log | head -80
+            grep -E "^e: |error:|AAPT|What went wrong|^> |Unresolved|Could not|R8|FAILED|AssertionError" build.log | head -80
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           grep -E "^e: |error:|What went wrong|^> " build.log | head -80
@@ -68,6 +107,7 @@ jobs:
           VERSION="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)"
           TAG="v${VERSION}-build${GITHUB_RUN_NUMBER}"
           APK="BoostZ-${TAG}.apk"
+          if [ "${{ inputs.premium_preview }}" = "true" ]; then APK="BoostZ-${TAG}-TEST-PREMIUM.apk"; fi
           cp app/build/outputs/apk/release/app-release.apk "$APK"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
@@ -78,9 +118,10 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: BoostZ ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
+          prerelease: ${{ inputs.premium_preview == true }}
           files: ${{ steps.meta.outputs.apk }}
           body: |
             APK release de BoostZ, compilé automatiquement depuis le commit ${{ github.sha }}.
 
-            Signé avec une clé générée aléatoirement pour ce build : pour installer cette version
-            par-dessus une précédente, désinstallez d'abord l'ancienne.
+            Sans clé stable configurée, chaque build est signé avec une clé aléatoire : pour installer
+            cette version par-dessus une précédente, désinstallez d'abord l'ancienne.

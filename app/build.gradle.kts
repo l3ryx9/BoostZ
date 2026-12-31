@@ -4,16 +4,33 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Identifiants AdMob : à définir dans gradle.properties (ou secrets CI). Par défaut : IDs de TEST Google.
+fun prop(name: String, default: String): String =
+    (findProperty(name) as String?)?.takeIf { it.isNotBlank() } ?: default
+
 android {
     namespace = "app.boostz"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.boostz"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        minSdk = 23 // Android 6 : minimum exigé par AdMob
+        targetSdk = 36
+        versionCode = 4
+        versionName = "2.2.0"
+
+        manifestPlaceholders["admobAppId"] =
+            prop("ADMOB_APP_ID", "ca-app-pub-3940256099942544~3347511713")
+        buildConfigField("String", "ADMOB_BANNER",
+            "\"${prop("ADMOB_BANNER_ID", "ca-app-pub-3940256099942544/9214589741")}\"")
+        buildConfigField("String", "ADMOB_INTERSTITIAL",
+            "\"${prop("ADMOB_INTERSTITIAL_ID", "ca-app-pub-3940256099942544/1033173712")}\"")
+        buildConfigField("String", "ADMOB_REWARDED",
+            "\"${prop("ADMOB_REWARDED_ID", "ca-app-pub-3940256099942544/5224354917")}\"")
+        // Clé de licence RSA de la Play Console (facultative) : vérifie la signature des achats.
+        buildConfigField("String", "PLAY_LICENSE_KEY", "\"${prop("PLAY_LICENSE_KEY", "")}\"")
+        // APK de test seulement : débloque le Premium sans achat (affiché à l'écran).
+        buildConfigField("boolean", "PREMIUM_PREVIEW", prop("BOOSTZ_PREMIUM_PREVIEW", "false"))
     }
 
     // Clé de signature fournie par le workflow GitHub Actions (variables d'environnement).
@@ -46,7 +63,9 @@ android {
 
     lint {
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
+        // Refuse tout appel absent des anciennes versions d'Android (tâche lintRelease).
+        checkOnly += "NewApi"
     }
 
     compileOptions {
@@ -58,6 +77,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -79,4 +99,13 @@ dependencies {
 
     // Installe le profil de démarrage (baseline-prof.txt + celui de Compose), même hors Play Store.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+
+    // Monétisation
+    implementation("com.android.billingclient:billing:8.0.0")
+    implementation("com.google.android.gms:play-services-ads:24.4.0")
+    implementation("com.google.android.ump:user-messaging-platform:3.2.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // org.json réel pour les tests JVM (Android n'en fournit qu'une version vide).
+    testImplementation("org.json:json:20240303")
 }

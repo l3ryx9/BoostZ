@@ -39,7 +39,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.boostz.audio.MAX_DB
@@ -128,11 +134,22 @@ private fun yToDb(y: Float, height: Float, pad: Float): Float {
 
 /** Curseur vertical d'une bande : remplissage vert lumineux depuis le bas, pouce argenté. */
 @Composable
-fun EqBandSlider(value: Float, dim: Boolean, modifier: Modifier = Modifier, onChange: (Float) -> Unit) {
+fun EqBandSlider(
+    value: Float,
+    dim: Boolean,
+    label: String,
+    modifier: Modifier = Modifier,
+    onChange: (Float) -> Unit
+) {
     val current by rememberUpdatedState(onChange)
     val alpha = if (dim) 0.45f else 1f
     Canvas(
         modifier
+            .semantics {
+                contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(value, -MAX_DB..MAX_DB)
+                setProgress { current(it.coerceIn(-MAX_DB, MAX_DB)); true }
+            }
             .pointerInput(Unit) {
                 detectTapGestures { o -> current(yToDb(o.y, size.height.toFloat(), 11.dp.toPx())) }
             }
@@ -181,13 +198,18 @@ fun EqBandSlider(value: Float, dim: Boolean, modifier: Modifier = Modifier, onCh
 
 /** Curseur horizontal vert (Loudness). value : 0..1 */
 @Composable
-fun LimeSlider(value: Float, modifier: Modifier = Modifier, onChange: (Float) -> Unit) {
+fun LimeSlider(value: Float, modifier: Modifier = Modifier, label: String = "", onChange: (Float) -> Unit) {
     val current by rememberUpdatedState(onChange)
     fun xToValue(x: Float, width: Float, pad: Float) = ((x - pad) / (width - 2f * pad)).coerceIn(0f, 1f)
     Canvas(
         modifier
             .fillMaxWidth()
             .height(36.dp)
+            .semantics {
+                contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(0f, 1f), 0f..1f)
+                setProgress { current(it.coerceIn(0f, 1f)); true }
+            }
             .pointerInput(Unit) {
                 detectTapGestures { o -> current(xToValue(o.x, size.width.toFloat(), 14.dp.toPx())) }
             }
@@ -264,6 +286,7 @@ fun ChipButton(
             label,
             fontSize = 12.sp,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) Color.White else TextHi
         )

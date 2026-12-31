@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Uniquement pour l'analyseur de spectre (API Visualizer). Demandée à l'ouverture de ce module. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
         android:name=".BoostApp"
@@ -15,6 +21,11 @@
         android:label="@string/app_name"
         android:supportsRtl="false"
         android:theme="@style/Theme.BoostZ">
+
+        <!-- Identifiant AdMob : valeur de test Google tant que le vôtre n'est pas configuré. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
 
         <activity
             android:name=".MainActivity"

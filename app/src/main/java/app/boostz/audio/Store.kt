@@ -47,4 +47,27 @@ class Store(context: Context) {
         }
         sp.edit().putString("profiles", arr.toString()).apply()
     }
+
+    fun loadDeviceProfiles(): List<DeviceProfile> {
+        val raw = sp.getString("devices", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                DeviceProfile(o.getString("key"), o.getString("label"), eqStateFromJson(o.getJSONObject("state")))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveDeviceProfiles(list: List<DeviceProfile>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            val o = JSONObject()
+            o.put("key", p.key)
+            o.put("label", p.label)
+            o.put("state", p.state.toJson())
+            arr.put(o)
+        }
+        sp.edit().putString("devices", arr.toString()).apply()
+    }
 }

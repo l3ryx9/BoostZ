@@ -1,0 +1,109 @@
+name: Compatibilité Android 6 à 16
+
+# À lancer à la main (onglet Actions > Compatibilité > Run workflow) avant chaque publication.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Clé de signature temporaire
+        shell: bash
+        run: |
+          PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$PW"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/t.jks" -storetype PKCS12 -alias test \
+            -keyalg RSA -keysize 2048 -validity 30 -storepass "$PW" -keypass "$PW" -dname "CN=Test"
+          {
+            echo "BOOSTZ_KEYSTORE=$RUNNER_TEMP/t.jks"
+            echo "BOOSTZ_KEYSTORE_PASSWORD=$PW"
+            echo "BOOSTZ_KEY_ALIAS=test"
+            echo "BOOSTZ_KEY_PASSWORD=$PW"
+          } >> "$GITHUB_ENV"
+
+      - name: Appels interdits sur les anciens Android, puis compilation
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p apk
+          gradle testReleaseUnitTest lintRelease assembleRelease --no-daemon 2>&1 | tee build.log
+          cp app/build/outputs/apk/release/app-release.apk apk/normal.apk
+          gradle assembleRelease -PBOOSTZ_PREMIUM_PREVIEW=true --no-daemon 2>&1 | tee -a build.log
+          cp app/build/outputs/apk/release/app-release.apk apk/premium_test.apk
+
+      - name: Résumé des erreurs
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "## Erreurs du build"
+            echo '```'
+            grep -E "^e: |error:|Error:|AAPT|What went wrong|^> |Unresolved|Could not|R8|FAILED|NewApi" build.log | head -80
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pages mémoire de 16 Ko
+        shell: bash
+        run: |
+          python3 tools/check_16kb.py apk/normal.apk > page16.txt || echo "::warning::Bibliothèque native non compatible 16 Ko (voir le résumé)"
+          { echo "### Pages mémoire de 16 Ko"; echo '```'; cat page16.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: apk
+
+  essais:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 23, target: default, nom: "Android 6 sans Google" }
+          - { api: 26, target: google_apis, nom: "Android 8" }
+          - { api: 28, target: default, nom: "Android 9 sans Google" }
+          - { api: 31, target: google_apis, nom: "Android 12" }
+          - { api: 34, target: google_apis, nom: "Android 14" }
+          - { api: 36, target: google_apis, nom: "Android 16" }
+    name: ${{ matrix.nom }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: apk
+
+      - name: Accélération de l'émulateur
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Parcours de l'application
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          script: python3 tools/smoke_test.py apk/normal.apk apk/premium_test.apk captures
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-android-api${{ matrix.api }}
+          path: captures

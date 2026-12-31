@@ -8,12 +8,18 @@ import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.PresetReverb
+import android.media.audiofx.Virtualizer
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import app.boostz.ai.AiTuner
+import app.boostz.ai.SoundGoal
+import app.boostz.money.Premium
 import app.boostz.service.EqService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -24,18 +30,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.math.ln
+import org.json.JSONObject
 
 /**
  * Moteur audio : par défaut les effets sont attachés à la session audio 0 (mix de sortie global).
  * Dès qu'un lecteur annonce sa session (ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION), les effets
- * sont attachés à ces sessions-là à la place : c'est la méthode qui marche sur Android 10+,
- * où la session 0 est ignorée par beaucoup d'appareils. Sans session annoncée, repli sur la session 0.
+ * sont attachés à ces sessions-là à la place. Android ne garantit ni l'un ni l'autre : selon le
+ * fabricant et le lecteur, certaines applications peuvent rester sans effet.
  *
- * Chaîne DynamicsProcessing (Android 9+), identique à l'application d'origine :
- *   pré-égaliseur 1 bande (bass booster, < 80 Hz, jusqu'à +15 dB)
- *   → post-égaliseur 10 bandes (vos réglages)
- *   → limiteur par canal (post-gain = équilibre G/D + loudness jusqu'à +30 dB)
+ * Chaîne DynamicsProcessing (Android 9+) :
+ *   gain d'entrée (boost « propre »)
+ *   → pré-égaliseur 4 bandes (moteur de basses)
+ *   → compresseur 3 bandes (contrôle dynamique / normaliseur)
+ *   → post-égaliseur 10 bandes
+ *   → limiteur par canal (équilibre G/D, et boost en mode d'origine)
+ * Tous les calculs sont dans [Dsp].
  */
 object EqEngine {
     private lateinit var store: Store
@@ -66,12 +75,23 @@ object EqEngine {
     private val _profiles = MutableStateFlow<List<Profile>>(emptyList())
     val profiles: StateFlow<List<Profile>> = _profiles.asStateFlow()
 
+    private val _deviceProfiles = MutableStateFlow<List<DeviceProfile>>(emptyList())
+    val deviceProfiles: StateFlow<List<DeviceProfile>> = _deviceProfiles.asStateFlow()
+
+    /** true si l'appareil déclare un effet Virtualizer (spatialisation). */
+    var virtualizerDeclared = false
+        private set
+
     private val _status = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = _status.asStateFlow()
 
     /** Sessions annoncées par les lecteurs, et un jeu d'effets par session ciblée (sous [lock]). */
     private val sessions = LinkedHashSet<Int>()
     private val fxMap = HashMap<Int, GlobalFx>()
+    @Volatile
+    private var lastRepair = 0L
+    private var dpRefusals = 0
+    private var dpBlockedUntil = 0L
     private var savedState: EqState? = null
     private var savedSettings: Settings? = null
 
@@ -86,6 +106,12 @@ object EqEngine {
         _state.value = store.loadState()
         _settings.value = store.loadSettings()
         _profiles.value = store.loadProfiles()
+        _deviceProfiles.value = store.loadDeviceProfiles()
+        virtualizerDeclared = runCatching {
+            AudioEffect.queryEffects()?.any { it.type == AudioEffect.EFFECT_TYPE_VIRTUALIZER } == true
+        }.getOrDefault(false)
+        Premium.init(appContext)
+        Devices.start(appContext) { onDeviceChanged(it) }
         savedState = _state.value
         savedSettings = _settings.value
         scope.launch {
@@ -100,6 +126,7 @@ object EqEngine {
                 persist()
             }
         }
+        scope.launch { Premium.entitled.collectLatest { requestApply() } }
         requestApply()
     }
 
@@ -160,8 +187,33 @@ object EqEngine {
 
     /** Détruit puis recrée les effets (utile si une autre application a pris la main). */
     fun rebuild() {
-        synchronized(lock) { releaseAll() }
+        synchronized(lock) {
+            releaseAll()
+            // Oublie aussi les sessions d'un lecteur tué sans avoir annoncé sa fermeture.
+            sessions.clear()
+        }
         requestApply()
+    }
+
+    /**
+     * Recrée les effets s'ils ne répondent plus (redémarrage du serveur audio, incompatibilité
+     * passagère). Appelé par le service, au plus une tentative toutes les 30 secondes.
+     */
+    fun checkHealth() {
+        if (!_state.value.enabled) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRepair < REPAIR_EVERY_MS) return
+        scope.launch {
+            val dead = synchronized(lock) {
+                val broken = fxMap.values.any { !it.healthy() }
+                if (broken) releaseAll()
+                broken
+            }
+            if (dead) {
+                lastRepair = now
+                requestApply()
+            }
+        }
     }
 
     // ------------------------------------------------------------ sessions des lecteurs
@@ -169,7 +221,12 @@ object EqEngine {
     /** Un lecteur annonce sa session audio : on y attache les effets. */
     fun openSession(id: Int) {
         if (id <= 0) return
-        val added = synchronized(lock) { sessions.add(id) }
+        val added = synchronized(lock) {
+            val new = sessions.add(id)
+            // Le récepteur est public : on borne le nombre de sessions suivies.
+            while (sessions.size > MAX_SESSIONS) sessions.remove(sessions.first())
+            new
+        }
         if (added) requestApply()
     }
 
@@ -179,40 +236,127 @@ object EqEngine {
         if (removed) requestApply()
     }
 
+    fun playerSession(): Int? = synchronized(lock) { sessions.lastOrNull() }
+
     private fun releaseAll() {
         fxMap.values.forEach { it.release() }
         fxMap.clear()
     }
 
+    // ------------------------------------------------------------ périphériques
+
+    private fun onDeviceChanged(device: OutputDevice) {
+        if (_settings.value.deviceAutoApply && Premium.entitled.value) {
+            _deviceProfiles.value.firstOrNull { it.key == device.key }
+                ?.let { applyDeviceProfile(it, automatic = true) }
+        }
+        // Certains appareils détachent les effets au changement de sortie : on les recrée.
+        scope.launch {
+            synchronized(lock) { releaseAll() }
+            requestApply()
+        }
+    }
+
+    fun saveDeviceProfile(key: String, label: String) {
+        val snapshot = _state.value.copy(enabled = false)
+        _deviceProfiles.update { list -> list.filter { it.key != key } + DeviceProfile(key, label, snapshot) }
+        store.saveDeviceProfiles(_deviceProfiles.value)
+    }
+
+    /** Une application automatique (branchement d'un casque) n'augmente jamais le boost de volume. */
+    fun applyDeviceProfile(p: DeviceProfile, automatic: Boolean = false) {
+        if (!automatic && _settings.value.aiAuto) setAiAuto(false)
+        change { deviceState(p, it, automatic) }
+    }
+
+    private fun deviceState(p: DeviceProfile, cur: EqState, automatic: Boolean): EqState {
+        val wanted = Dsp.loudnessPercent(p.state.loudness, _settings.value.highBoost)
+        return p.state.copy(
+            enabled = cur.enabled,
+            loudness = if (automatic) minOf(wanted, cur.loudness) else wanted
+        )
+    }
+
+    fun deleteDeviceProfile(key: String) {
+        _deviceProfiles.update { list -> list.filter { it.key != key } }
+        store.saveDeviceProfiles(_deviceProfiles.value)
+    }
+
     // ------------------------------------------------------------ état audio
 
     private fun change(block: (EqState) -> EqState) {
+        _bypass.value = false
         _state.update(block)
         requestApply()
         requestPersist()
     }
 
-    fun setBand(index: Int, db: Float) = change { s ->
+    /** Réglage du son fait à la main : l'utilisateur reprend la main sur l'IA automatique. */
+    private fun manual(block: (EqState) -> EqState) {
+        if (_settings.value.aiAuto) setAiAuto(false)
+        change(block)
+    }
+
+    /** Réglage venu de l'IA. Ignoré si la différence n'est pas audible. */
+    fun applyAi(block: (EqState) -> EqState) {
+        val cur = _state.value
+        if (!AiTuner.differs(cur, block(cur))) return
+        _state.update { block(it).copy(enabled = it.enabled, loudness = it.loudness, balance = it.balance) }
+        requestApply()
+        requestPersist()
+    }
+
+    private val _bypass = MutableStateFlow(false)
+
+    /** Vrai pendant l'écoute « Avant » (son d'origine). */
+    val bypass: StateFlow<Boolean> = _bypass.asStateFlow()
+    private var bypassJob: Job? = null
+
+    /** Compare avec le son d'origine ; revient seul au son BoostZ après 10 secondes. */
+    fun setBypass(on: Boolean) {
+        bypassJob?.cancel()
+        _bypass.value = on
+        requestApply()
+        if (on) bypassJob = scope.launch {
+            delay(BYPASS_MS)
+            _bypass.value = false
+            requestApply()
+        }
+    }
+
+    fun setBand(index: Int, db: Float) = manual { s ->
         val list = s.bands.toMutableList()
         list[index] = db.coerceIn(-MAX_DB, MAX_DB)
-        s.copy(bands = list, customBands = list, presetName = null)
+        s.copy(bands = list, customBands = list, presetName = null, smartId = null)
     }
 
     /** Revient au réglage « Personnalisé » (dernière courbe faite à la main). */
-    fun applyCustom() = change { it.copy(bands = it.customBands, presetName = null) }
+    fun applyCustom() = manual { it.copy(bands = it.customBands, presetName = null, smartId = null) }
 
-    fun setEqOn(on: Boolean) = change { it.copy(eqOn = on) }
+    fun setEqOn(on: Boolean) = manual { it.copy(eqOn = on) }
     fun setWide(on: Boolean) = change { it.copy(wide = on) }
-    fun setClarity(on: Boolean) = change { it.copy(clarity = on) }
+    fun setClarity(on: Boolean) = manual { it.copy(clarity = on) }
 
-    fun applyPreset(p: Preset) = change { it.copy(bands = p.gains, presetName = p.name) }
+    fun applyPreset(p: Preset) = manual { it.copy(bands = p.gains, presetName = p.name, smartId = null) }
 
-    fun resetBands() = change {
-        it.copy(bands = List(BAND_COUNT) { 0f }, presetName = "Plat")
+    fun resetBands() = manual {
+        it.copy(bands = List(BAND_COUNT) { 0f }, presetName = "Plat", smartId = null)
     }
 
-    fun setBass(v: Int) = change { it.copy(bass = v.coerceIn(0, 1000)) }
-    fun setLoudness(v: Int) = change { it.copy(loudness = v.coerceIn(0, 100)) }
+    fun setBass(v: Int) = manual { it.copy(bass = v.coerceIn(0, 1000)) }
+    fun setLoudness(v: Int) = change {
+        it.copy(loudness = Dsp.loudnessPercent(v, _settings.value.highBoost))
+    }
+    fun setVirtualizer(v: Int) = manual { it.copy(virtualizer = v.coerceIn(0, 1000), smartId = null) }
+    fun setBassMode(m: BassMode) = manual { it.copy(bassMode = m, smartId = null) }
+    fun setBassCutoff(hz: Float) = change { it.copy(bassCutoff = hz.coerceIn(MIN_BASS_HZ, MAX_BASS_HZ)) }
+    fun setBassTone(db: Float) = change { it.copy(bassTone = db.coerceIn(-MAX_TONE_DB, MAX_TONE_DB)) }
+    fun setTrebleTone(db: Float) = change { it.copy(trebleTone = db.coerceIn(-MAX_TONE_DB, MAX_TONE_DB)) }
+    fun setDynamics(m: DynamicsMode) = manual { it.copy(dynamics = m, smartId = null) }
+    fun setNormalizer(on: Boolean) = change { it.copy(normalizer = on) }
+    fun setCleanBoost(on: Boolean) = change { it.copy(cleanBoost = on) }
+    fun applySmart(p: SmartProfile) = manual { p.applyTo(it) }
+
     fun setReverb(v: Int) = change { it.copy(reverb = v.coerceIn(0, REVERB_NAMES.lastIndex)) }
     fun setBalance(v: Float) = change { it.copy(balance = v.coerceIn(-1f, 1f)) }
     fun setLimiter(on: Boolean) = change { it.copy(limiter = on) }
@@ -224,23 +368,47 @@ object EqEngine {
         requestPersist()
     }
 
-    fun setStartOnBoot(on: Boolean) {
-        _settings.update { it.copy(startOnBoot = on) }
+    fun setStartOnBoot(on: Boolean) = settingsChange { it.copy(startOnBoot = on) }
+
+    fun setHighBoost(on: Boolean) {
+        settingsChange { it.copy(highBoost = on) }
+        if (!on) change { it.copy(loudness = Dsp.loudnessPercent(it.loudness, false)) }
+        requestApply()
+    }
+
+    fun setSessionMode(m: SessionMode) {
+        settingsChange { it.copy(sessionMode = m) }
+        requestApply()
+    }
+
+    fun setHearingAlerts(on: Boolean) = settingsChange { it.copy(hearingAlerts = on) }
+    fun setHearingThreshold(v: Int) = settingsChange { it.copy(hearingThreshold = v.coerceIn(40, 90)) }
+    fun setBreakMinutes(v: Int) = settingsChange { it.copy(breakMinutes = v.coerceIn(0, 240)) }
+    fun setAiAuto(on: Boolean) = settingsChange { it.copy(aiAuto = on) }
+    fun setAiGoal(goal: SoundGoal) = settingsChange { it.copy(aiGoal = goal) }
+    fun setDeviceAutoApply(on: Boolean) = settingsChange { it.copy(deviceAutoApply = on) }
+
+    private fun settingsChange(block: (Settings) -> Settings) {
+        _settings.update(block)
         requestPersist()
     }
 
     // ------------------------------------------------------------ profils
 
     fun saveProfile(name: String) {
-        val n = name.trim()
+        val n = name.trim().take(MAX_NAME)
         if (n.isEmpty()) return
         val snapshot = _state.value.copy(enabled = false, presetName = null)
         _profiles.update { list -> list.filter { it.name != n } + Profile(n, snapshot) }
         store.saveProfiles(_profiles.value)
     }
 
-    fun applyProfile(p: Profile) = change { cur ->
-        p.state.copy(enabled = cur.enabled, presetName = null)
+    fun applyProfile(p: Profile) = manual { cur ->
+        p.state.copy(
+            enabled = cur.enabled,
+            presetName = null,
+            loudness = Dsp.loudnessPercent(p.state.loudness, _settings.value.highBoost)
+        )
     }
 
     fun deleteProfile(name: String) {
@@ -248,15 +416,49 @@ object EqEngine {
         store.saveProfiles(_profiles.value)
     }
 
+    /** false si le nom est vide ou déjà pris. */
+    fun renameProfile(old: String, new: String): Boolean {
+        val n = new.trim().take(MAX_NAME)
+        if (n.isEmpty() || _profiles.value.any { it.name == n }) return false
+        _profiles.update { list -> list.map { if (it.name == old) Profile(n, it.state) else it } }
+        store.saveProfiles(_profiles.value)
+        return true
+    }
+
+    fun exportProfile(p: Profile): String =
+        JSONObject().put("boostz", 1).put("name", p.name).put("state", p.state.toJson()).toString()
+
+    /** Importe un profil partagé. Toutes les valeurs sont bornées à la lecture. */
+    fun importProfile(text: String): Boolean = runCatching {
+        require(text.length <= 4000)
+        val o = JSONObject(text.substring(text.indexOf('{')))
+        require(o.getInt("boostz") == 1)
+        val base = o.getString("name").trim().take(MAX_NAME).ifEmpty { "Import" }
+        var name = base
+        var i = 2
+        while (_profiles.value.any { it.name == name }) name = "$base ${i++}"
+        val state = eqStateFromJson(o.getJSONObject("state"))
+            .copy(enabled = false, presetName = null, limiter = true)
+        _profiles.update { it + Profile(name, state) }
+        store.saveProfiles(_profiles.value)
+    }.isSuccess
+
     // ------------------------------------------------------------ application
 
     private fun reconcile() {
-        val s = _state.value
+        val settings = _settings.value
+        val raw = _state.value
+        val before = _bypass.value && raw.enabled
+        val s = if (before) Dsp.NEUTRAL else Dsp.entitled(raw, Premium.entitled.value)
         synchronized(lock) {
             if (!s.enabled) {
                 releaseAll()
             } else {
-                val targets: Set<Int> = if (sessions.isEmpty()) setOf(GLOBAL_SESSION) else sessions.toSet()
+                val targets: Set<Int> = when (settings.sessionMode) {
+                    SessionMode.GLOBAL -> setOf(GLOBAL_SESSION)
+                    SessionMode.PLAYERS -> sessions.toSet()
+                    SessionMode.AUTO -> if (sessions.isEmpty()) setOf(GLOBAL_SESSION) else sessions.toSet()
+                }
                 val iter = fxMap.entries.iterator()
                 while (iter.hasNext()) {
                     val e = iter.next()
@@ -265,32 +467,47 @@ object EqEngine {
                         iter.remove()
                     }
                 }
+                val loudDb = Dsp.loudnessDb(s.loudness, settings.highBoost)
+                val headphones = Devices.current.value.isHeadphones
                 for (id in targets) {
-                    fxMap.getOrPut(id) { GlobalFx(id) }.applyState(s)
+                    val fx = fxMap.getOrPut(id) { GlobalFx(id) }
+                    fx.applyState(s, loudDb, headphones)
+                    if (fx.dpRefused) onDynamicsRefused(id)
                 }
             }
             publishStatus()
         }
     }
 
+    /**
+     * L'appareil a créé DynamicsProcessing mais refuse nos réglages. On recommence ; après trois
+     * refus de suite, on passe aux effets classiques pendant dix minutes plutôt que de rester muet.
+     */
+    private fun onDynamicsRefused(session: Int) {
+        fxMap.remove(session)?.release()
+        dpRefusals++
+        if (dpRefusals >= 3) {
+            dpRefusals = 0
+            dpBlockedUntil = SystemClock.elapsedRealtime() + DP_BLOCK_MS
+        }
+        requestApply()
+    }
+
     private fun publishStatus() {
         val f = fxMap.values.firstOrNull()
-        if (f == null) {
-            _status.value = EngineStatus()
-            return
-        }
-        val dp = f.dp != null
-        _status.value = EngineStatus(
-            attached = dp || f.eq != null,
-            effects = listOf(
-                (if (dp) "Égaliseur 10 bandes" else "Égaliseur système") to (dp || f.eq != null),
-                "Bass booster" to (dp || f.bass != null),
-                "Loudness" to (dp || f.loud != null),
-                "Stéréo large" to dp,
-                "Limiteur anti-saturation" to dp,
-                "Réverbération" to (f.rev != null)
+        _status.value = if (f == null) {
+            EngineStatus(playerSessions = sessions.size)
+        } else {
+            EngineStatus(
+                attached = f.dp != null || f.eq != null,
+                dynamicsProcessing = f.dp != null,
+                virtualizer = f.virt != null,
+                reverb = f.rev != null && GLOBAL_SESSION !in fxMap,
+                globalMode = GLOBAL_SESSION in fxMap,
+                controlLost = f.controlLost,
+                playerSessions = sessions.size
             )
-        )
+        }
     }
 
     // ------------------------------------------------------------ effets globaux (session 0)
@@ -301,32 +518,42 @@ object EqEngine {
         var bass: BassBoost? = null     // repli sans DynamicsProcessing
         var loud: LoudnessEnhancer? = null  // repli sans DynamicsProcessing
         var rev: PresetReverb? = null
+        var virt: Virtualizer? = null
+        @Volatile
+        var controlLost = false
+        var dpRefused = false
+
+        /** Faux si l'effet principal est mort (redémarrage du serveur audio, par exemple). */
+        fun healthy(): Boolean {
+            val main = dp ?: eq ?: return false
+            return runCatching { controlLost || main.enabled }.getOrDefault(false)
+        }
         private var created = false
 
         // Dernières valeurs envoyées : on ne rappelle le système que pour ce qui a changé.
-        private var lastBassDb: Float? = null
+        private var lastPre: List<Dsp.PreBand>? = null
+        private var lastMbc: List<Dsp.MbcBandParams>? = null
+        private var lastInput = Float.NaN
         private val lastPost = arrayOfNulls<FloatArray>(2)
-        private val lastLimiter = arrayOfNulls<Pair<Float, Boolean>>(2)
+        private val lastLimiter = arrayOfNulls<Dsp.LimiterParams>(2)
         private var lastEqBands: List<Float>? = null
         private var lastBassStrength = -1
         private var lastLoudMb = Int.MIN_VALUE
         private var lastReverb = -1
+        private var lastVirt: Pair<Int, Boolean>? = null
 
-        fun applyState(s: EqState) {
+        fun applyState(s: EqState, loudDb: Float, headphones: Boolean) {
             if (!created) {
                 created = true
                 create()
             }
-            val bassDb = s.bass / 1000f * BASS_MAX_DB
-            val loudDb = s.loudness / 100f * LOUDNESS_MAX_DB
-            val bands = List(BAND_COUNT) { i ->
-                val user = if (s.eqOn) s.bands[i] else 0f
-                val clarity = if (s.clarity) CLARITY_CURVE[i] else 0f
-                (user + clarity).coerceIn(-15f, 15f)
-            }
+            val bands = Dsp.eqCurve(s)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                dp?.let { d -> runCatching { applyDp(d as DynamicsProcessing, s, bands, bassDb, loudDb) } }
+                dp?.let { d ->
+                    dpRefused = runCatching { applyDp(d as DynamicsProcessing, s, bands, loudDb) }.isFailure
+                    if (!dpRefused) dpRefusals = 0
+                }
             }
             eq?.let { e ->
                 runCatching {
@@ -364,10 +591,27 @@ object EqEngine {
                     }
                 }
             }
+            virt?.let { v ->
+                runCatching {
+                    val key = s.virtualizer to headphones
+                    if (lastVirt != key) {
+                        if (v.strengthSupported) v.setStrength(s.virtualizer.toShort())
+                        v.setEnabled(s.virtualizer > 0)
+                        if (s.virtualizer > 0) {
+                            v.forceVirtualizationMode(
+                                if (headphones) Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+                                else Virtualizer.VIRTUALIZATION_MODE_AUTO
+                            )
+                        }
+                        lastVirt = key
+                    }
+                }
+            }
         }
 
         private fun create() {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val blocked = SystemClock.elapsedRealtime() < dpBlockedUntil
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !blocked) {
                 dp = runCatching { buildDp() }.getOrNull()
             }
             if (dp == null) {
@@ -381,6 +625,15 @@ object EqEngine {
                 loud = runCatching { LoudnessEnhancer(session) }.getOrNull()
             }
             rev = runCatching { PresetReverb(PRIORITY, session) }.getOrNull()
+            virt = runCatching { Virtualizer(PRIORITY, session) }.getOrNull()
+            (dp ?: eq)?.let { main ->
+                runCatching {
+                    main.setControlStatusListener { _, hasControl ->
+                        controlLost = !hasControl
+                        EqEngine.requestApply()
+                    }
+                }
+            }
         }
 
         @RequiresApi(Build.VERSION_CODES.P)
@@ -388,10 +641,10 @@ object EqEngine {
             val config = DynamicsProcessing.Config.Builder(
                 DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                 2,
-                true, 1,            // pré-égaliseur : 1 bande = bass booster
-                false, 0,           // compresseur multibande (inutilisé)
-                true, BAND_COUNT,   // post-égaliseur : 10 bandes
-                true                // limiteur
+                true, Dsp.PRE_BANDS,    // pré-égaliseur : moteur de basses
+                true, Dsp.MBC_BANDS,    // compresseur multibande
+                true, BAND_COUNT,       // post-égaliseur : 10 bandes
+                true                    // limiteur
             ).build()
             val d = DynamicsProcessing(PRIORITY, session, config)
             d.setEnabled(true)
@@ -410,22 +663,42 @@ object EqEngine {
             d: DynamicsProcessing,
             s: EqState,
             bands: List<Float>,
-            bassDb: Float,
             loudDb: Float
         ) {
-            // Bass booster : gain ajouté sous 80 Hz, sans rien retirer au reste du spectre.
-            if (lastBassDb != bassDb) {
-                if (lastBassDb == null) {
-                    val pre = DynamicsProcessing.Eq(true, true, 1)
-                    val bassBand = pre.getBand(0)
-                    bassBand.setCutoffFrequency(BASS_FREQ_HZ)
-                    bassBand.setGain(bassDb)
-                    bassBand.setEnabled(true)
-                    d.setPreEqAllChannelsTo(pre)
-                } else {
-                    d.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(true, BASS_FREQ_HZ, bassDb))
+            val input = Dsp.inputGainDb(s, loudDb)
+            if (lastInput != input) {
+                d.setInputGainAllChannelsTo(input)
+                lastInput = input
+            }
+
+            // Moteur de basses (pré-égaliseur).
+            val preTarget = Dsp.preBands(s.bass, s.bassMode, s.bassCutoff)
+            if (lastPre != preTarget) {
+                val pre = DynamicsProcessing.Eq(true, true, Dsp.PRE_BANDS)
+                preTarget.forEachIndexed { i, b ->
+                    pre.setBand(i, DynamicsProcessing.EqBand(true, b.cutoffHz, b.gainDb))
                 }
-                lastBassDb = bassDb
+                d.setPreEqAllChannelsTo(pre)
+                lastPre = preTarget
+            }
+
+            // Contrôle dynamique / normaliseur (valeurs neutres quand il est coupé).
+            val mbcTarget = Dsp.mbc(s.dynamics, s.normalizer)
+            if (lastMbc != mbcTarget) {
+                val mbc = DynamicsProcessing.Mbc(true, true, Dsp.MBC_BANDS)
+                mbcTarget.forEachIndexed { i, b ->
+                    mbc.setBand(
+                        i,
+                        DynamicsProcessing.MbcBand(
+                            true, b.cutoffHz, b.attackMs, b.releaseMs, b.ratio,
+                            b.thresholdDb, b.kneeDb,
+                            -90f, 1f,           // porte de bruit inactive
+                            0f, b.postGainDb
+                        )
+                    )
+                }
+                d.setMbcAllChannelsTo(mbc)
+                lastMbc = mbcTarget
             }
 
             // Post-égaliseur, canal par canal : première fois en entier, ensuite seules les bandes modifiées.
@@ -453,32 +726,27 @@ object EqEngine {
                 lastPost[ch] = target
             }
 
-            // Loudness + équilibre : post-gain du limiteur de chaque canal.
+            // Équilibre et limiteur de chaque canal.
             for (ch in 0..1) {
-                val key = Pair(channelGainDb(s.balance, ch == 0) + loudDb, s.limiter)
-                if (lastLimiter[ch] != key) {
-                    d.setLimiterByChannelIndex(ch, limiterFor(s, key.first))
-                    lastLimiter[ch] = key
+                val p = Dsp.limiter(s, loudDb, ch == 0)
+                if (lastLimiter[ch] != p) {
+                    d.setLimiterByChannelIndex(
+                        ch,
+                        DynamicsProcessing.Limiter(
+                            true, true, 0, p.attackMs, p.releaseMs, p.ratio, p.thresholdDb, p.postGainDb
+                        )
+                    )
+                    lastLimiter[ch] = p
                 }
             }
         }
-
-        /** Réglages par défaut du limiteur Android (1 ms / 60 ms / 10:1 / -2 dB), comme l'original. */
-        @RequiresApi(Build.VERSION_CODES.P)
-        private fun limiterFor(s: EqState, postGainDb: Float): DynamicsProcessing.Limiter =
-            DynamicsProcessing.Limiter(
-                true, true, 0, 1f, 60f,
-                if (s.limiter) 10f else 1f,
-                if (s.limiter) -2f else 0f,
-                postGainDb
-            )
 
         private fun applyEqualizer(e: Equalizer, bands: List<Float>) {
             val count = e.numberOfBands.toInt()
             val range = e.bandLevelRange
             for (b in 0 until count) {
                 val centerHz = e.getCenterFreq(b.toShort()) / 1000f
-                val db = interpolate(bands, centerHz)
+                val db = Dsp.interpolate(bands, centerHz)
                 val level = (db * 100f).toInt().coerceIn(range[0].toInt(), range[1].toInt())
                 e.setBandLevel(b.toShort(), level.toShort())
             }
@@ -486,11 +754,11 @@ object EqEngine {
         }
 
         fun release() {
-            listOf<AudioEffect?>(dp, eq, bass, loud, rev).forEach { effect ->
+            listOf<AudioEffect?>(dp, eq, bass, loud, rev, virt).forEach { effect ->
                 runCatching { effect?.setEnabled(false) }
                 runCatching { effect?.release() }
             }
-            dp = null; eq = null; bass = null; loud = null; rev = null
+            dp = null; eq = null; bass = null; loud = null; rev = null; virt = null
         }
     }
 
@@ -499,25 +767,9 @@ object EqEngine {
     private const val PRIORITY = Int.MAX_VALUE
     private const val GLOBAL_SESSION = 0
     private const val PERSIST_DELAY_MS = 500L
-
-    /** Équilibre -1..1 : on atténue le côté opposé jusqu'à -20 dB, comme l'original. */
-    private fun channelGainDb(balance: Float, left: Boolean): Float {
-        val attenuation = if (left) balance.coerceAtLeast(0f) else (-balance).coerceAtLeast(0f)
-        return -20f * attenuation
-    }
-
-    /** Interpolation logarithmique de la courbe 10 bandes à une fréquence donnée. */
-    private fun interpolate(bands: List<Float>, hz: Float): Float {
-        if (hz <= BAND_CENTERS.first()) return bands.first()
-        if (hz >= BAND_CENTERS.last()) return bands.last()
-        for (i in 0 until BAND_COUNT - 1) {
-            val a = BAND_CENTERS[i]
-            val b = BAND_CENTERS[i + 1]
-            if (hz in a..b) {
-                val t = ln(hz / a) / ln(b / a)
-                return bands[i] + (bands[i + 1] - bands[i]) * t
-            }
-        }
-        return 0f
-    }
+    private const val MAX_SESSIONS = 8
+    private const val BYPASS_MS = 10_000L
+    private const val DP_BLOCK_MS = 10 * 60_000L
+    private const val REPAIR_EVERY_MS = 30_000L
+    private const val MAX_NAME = 30
 }
