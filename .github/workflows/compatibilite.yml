@@ -39,10 +39,20 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p apk
-          gradle testReleaseUnitTest lintRelease assembleRelease -PBOOSTZ_FREE_ACCESS=false --no-daemon 2>&1 | tee build.log
-          cp app/build/outputs/apk/release/app-release.apk apk/commercial.apk
-          gradle assembleRelease -PBOOSTZ_FREE_ACCESS=true --no-daemon 2>&1 | tee -a build.log
-          cp app/build/outputs/apk/release/app-release.apk apk/libre.apk
+          # Les deux éditions : le code de vente mis de côté doit continuer à compiler.
+          gradle testLibreReleaseUnitTest testCommercialeReleaseUnitTest lintLibreRelease lintCommercialeRelease \
+            assembleLibreRelease assembleCommercialeRelease --no-daemon 2>&1 | tee build.log
+          cp app/build/outputs/apk/libre/release/app-libre-release.apk apk/libre.apk
+          cp app/build/outputs/apk/commerciale/release/app-commerciale-release.apk apk/commercial.apk
+
+      - name: L'édition libre ne contient ni publicité, ni achat, ni accès à Internet
+        shell: bash
+        run: |
+          AAPT="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          "$AAPT" dump permissions apk/libre.apk | tee permissions.txt
+          if grep -qE "INTERNET|AD_ID|BILLING" permissions.txt; then
+            echo "::error::Autorisation de vente ou d'Internet trouvée dans l'édition libre"; exit 1
+          fi
 
       - name: Résumé des erreurs
         if: failure()

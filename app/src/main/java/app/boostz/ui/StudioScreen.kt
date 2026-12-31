@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,17 +40,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.boostz.BuildConfig
 import app.boostz.K
 import app.boostz.audio.EqEngine
 import app.boostz.audio.SessionMode
-import app.boostz.money.Premium
+import app.boostz.edition.Edition
 import app.boostz.tr
 
 /** Pages ouvertes par-dessus les onglets. [natural] : quitter la page est une transition naturelle. */
 enum class Page(val natural: Boolean = true) {
     SMART, SURROUND, BASS, DYNAMICS, HEADPHONES, SPECTRUM, EQ_STUDIO, AI,
-    HEARING(false), PREMIUM(false), COMPAT(false)
+    HEARING(false), EDITION(false), COMPAT(false)
 }
 
 private class Module(val page: Page, val icon: ImageVector, val title: K, val detail: K, val premium: Boolean)
@@ -71,19 +69,14 @@ private val MODULES = listOf(
 
 @Composable
 fun StudioScreen(open: (Page) -> Unit) {
-    val entitled by Premium.entitled.collectAsStateWithLifecycle()
-    val owned by Premium.owned.collectAsStateWithLifecycle()
+    val entitled by Edition.entitled.collectAsStateWithLifecycle()
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).contentWidth().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         NowPlayingCard()
-        if (!owned && !BuildConfig.FREE_ACCESS) {
-            GlassCard(highlighted = true, pad = 14, onClick = { open(Page.PREMIUM) }) {
-                ModuleRow(Icons.Filled.WorkspacePremium, tr(K.PREMIUM), tr(K.PR_SUB), locked = false)
-            }
-        }
+        EditionStudioCard { open(Page.EDITION) }
         MODULES.forEach { m ->
             GlassCard(pad = 14, onClick = { open(m.page) }) {
                 ModuleRow(m.icon, tr(m.title), tr(m.detail), locked = m.premium && !entitled)
@@ -94,7 +87,7 @@ fun StudioScreen(open: (Page) -> Unit) {
 }
 
 @Composable
-private fun ModuleRow(icon: ImageVector, title: String, detail: String, locked: Boolean) {
+fun ModuleRow(icon: ImageVector, title: String, detail: String, locked: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(44.dp).clip(CircleShape).background(CardHi).border(1.dp, Edge, CircleShape),
@@ -110,7 +103,7 @@ private fun ModuleRow(icon: ImageVector, title: String, detail: String, locked: 
         Spacer(Modifier.width(8.dp))
         Icon(
             if (locked) Icons.Filled.Lock else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = if (locked) tr(K.UNLOCK) else null,
+            contentDescription = if (locked) editionLockLabel() else null,
             tint = if (locked) TextLo else TextHi,
             modifier = Modifier.size(22.dp)
         )

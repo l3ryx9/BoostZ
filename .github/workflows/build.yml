@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       commercial:
-        description: "Version commerciale : Premium payant et publicités (sinon tout est ouvert)"
+        description: "Édition commerciale : Premium payant et publicités (sinon édition libre, sans aucun code de vente)"
         type: boolean
         default: false
 
@@ -76,19 +76,19 @@ jobs:
           set -o pipefail
           # Un secret absent arrive vide : on l'ignore, pour garder la valeur de gradle.properties.
           for v in ${!ORG_GRADLE_PROJECT_@}; do if [ -z "${!v}" ]; then unset "$v"; fi; done
-          ACCESS=""
-          if [ "${{ inputs.commercial }}" = "true" ]; then ACCESS="-PBOOSTZ_FREE_ACCESS=false"; fi
-          TASKS="testReleaseUnitTest assembleRelease"
+          EDITION="Libre"
+          if [ "${{ inputs.commercial }}" = "true" ]; then EDITION="Commerciale"; fi
+          TASKS="test${EDITION}ReleaseUnitTest assemble${EDITION}Release"
           # Fichier .aab pour la Play Console : seulement avec une clé stable.
-          if [ "$STABLE_KEY" = "true" ]; then TASKS="$TASKS bundleRelease"; fi
-          gradle $TASKS $ACCESS --no-daemon 2>&1 | tee build.log
+          if [ "$STABLE_KEY" = "true" ]; then TASKS="$TASKS bundle${EDITION}Release"; fi
+          gradle $TASKS --no-daemon 2>&1 | tee build.log
 
       - name: Fichier pour la Play Console (.aab)
         if: env.STABLE_KEY == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: BoostZ-play-store-aab
-          path: app/build/outputs/bundle/release/app-release.aab
+          path: app/build/outputs/bundle/*Release/*.aab
 
       # En cas d'échec : les vraies erreurs s'affichent en haut de la page du build (onglet Summary).
       - name: Résumé des erreurs
@@ -110,8 +110,9 @@ jobs:
           VERSION="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)"
           TAG="v${VERSION}-build${GITHUB_RUN_NUMBER}"
           APK="BoostZ-${TAG}.apk"
-          if [ "${{ inputs.commercial }}" = "true" ]; then APK="BoostZ-${TAG}-commercial.apk"; fi
-          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          EDITION="libre"
+          if [ "${{ inputs.commercial }}" = "true" ]; then APK="BoostZ-${TAG}-commercial.apk"; EDITION="commerciale"; fi
+          cp "app/build/outputs/apk/${EDITION}/release/app-${EDITION}-release.apk" "$APK"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
 

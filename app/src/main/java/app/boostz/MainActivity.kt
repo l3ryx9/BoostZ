@@ -8,7 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import app.boostz.audio.EqEngine
 import app.boostz.audio.NowPlaying
-import app.boostz.money.Premium
+import app.boostz.edition.Edition
 import app.boostz.ui.BoostRoot
 
 class MainActivity : ComponentActivity() {
@@ -28,8 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         NowPlaying.start(this)
-        // Revérifie l'achat (restauration, remboursement) à chaque retour dans l'application.
-        Premium.refresh()
+        Edition.refresh()
     }
 
     override fun onStop() {

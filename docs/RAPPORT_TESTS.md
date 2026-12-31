@@ -6,11 +6,11 @@ L'environnement de travail n'avait accès ni au SDK Android ni aux dépôts Goog
 ## Réellement vérifié
 | Contrôle | Résultat |
 |---|---|
-| 70 tests unitaires (calculs audio, son 3D, IA, spectre, protection auditive et avertissements, sauvegarde, compatibilité avec les données 1.0, import de profils, traductions, signature d'achat) | Réussis |
+| 71 tests unitaires pour l'édition libre, 75 pour la commerciale (calculs audio, son 3D, IA, spectre, protection auditive et avertissements, sauvegarde, compatibilité avec les données 1.0, import de profils, traductions, signature d'achat) | Réussis |
 | Compilation Kotlin 2.0.21 de tout le code avec des substituts des API Android, Compose, AdMob et Billing | Aucune erreur |
 | Appels Compose placés dans un contexte autorisé | Aucune erreur |
 | Manifeste, ressources XML et workflow | Syntaxe valide |
-| Simulation de la chaîne audio d'Android à +30 dB sur 5 morceaux réels | Voir la documentation |
+| Simulation de la chaîne audio d'Android jusqu'à +30 dB, avec et sans limiteur, sur 5 morceaux réels | Voir la documentation |
 | Tailles de l'accueil calculées pour 5 formats d'écran | Deux molettes entières, sans défilement |
 
 Les substituts ont été écrits à la main : ils détectent les fautes de type et de nom, mais pas une différence avec les vraies bibliothèques. Le script Gradle et les règles R8 n'ont pas été exécutés.
@@ -52,10 +52,13 @@ Commencez toujours à volume bas, surtout au casque.
 - [ ] Égaliseur, préréglages, tonalité, équilibre, réverbération
 - [ ] « Boost propre » activé / désactivé : écouter la différence
 - [ ] Accueil : deux molettes entières, sans défilement, en portrait et en paysage
-- [ ] Volume au-delà de +15 dB : fenêtre d'avertissement, bouton « Baisser », puis palier rouge à +24 dB
-- [ ] Même chose pour les basses au-delà de +20 dB
+- [ ] Volume au-delà de +10 dB : fenêtre d'avertissement, bouton « Baisser », puis palier rouge à +19 dB
+- [ ] Même chose pour les basses au-delà de +15 dB
+- [ ] Limiteur activé : mêmes avertissements 5 dB plus haut
 - [ ] BoostZ en arrière-plan, casque, volume fort : notification avec « Baisser »
-- [ ] +30 dB de basses : la voix doit rester audible
+- [ ] Limiteur désactivé après une première installation
+- [ ] Limiteur activé, +30 dB de basses : la voix doit rester audible
+- [ ] Limiteur désactivé : trouver le niveau où la saturation devient gênante, sur haut-parleur
 - [ ] Avant / Après : différence audible, retour automatique après 10 s
 - [ ] IA, analyse ponctuelle : un podcast, puis du rock, de la pop, un jeu
 - [ ] IA automatique : l'activer, passer sur Spotify ou YouTube 2 minutes, revenir voir ce qu'elle a reconnu
@@ -72,7 +75,8 @@ Commencez toujours à volume bas, surtout au casque.
 - [ ] Casque Bluetooth : branchement, débranchement, profil automatique
 - [ ] Appel entrant pendant la musique, puis reprise
 - [ ] Redémarrage du téléphone
-- [ ] Aucune publicité ni mention « Premium »
+- [ ] Aucune publicité ni mention « Premium » ; dans les réglages Android, aucune donnée mobile utilisée
+- [ ] Halo des molettes : fixe au repos, pulse pendant la rotation, s'arrête quand on lâche
 - [ ] Version commerciale seulement : publicités de test, achat, restauration, remboursement
 - [ ] Les 8 langues, texte agrandi, TalkBack
 - [ ] Workflow Compatibilité au vert, puis au moins deux vrais fabricants (Samsung et Xiaomi, par exemple)

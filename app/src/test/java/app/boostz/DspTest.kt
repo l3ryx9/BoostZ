@@ -34,33 +34,34 @@ class DspTest {
         assertEquals(0f, Dsp.loudnessDb(-5), 0f)
         assertEquals(30f, Dsp.bassDb(1000), 0.001f)
         assertEquals(30f, Dsp.bassDb(5000), 0.001f)
+        for (db in 0..30) assertEquals(db.toFloat(), Dsp.bassDb(Dsp.bassFromDb(db.toFloat())), 0.03f)
     }
 
     @Test fun volumeQuiMonteJusquAuBout() {
         // Le niveau de sortie possible (seuil du limiteur) ne redescend jamais au-delà de +15 dB.
-        val th = (50..100).map { Dsp.limiter(EqState(), Dsp.loudnessDb(it), true).thresholdDb }
+        val th = (50..100).map { Dsp.limiter(EqState(limiter = true), Dsp.loudnessDb(it), true).thresholdDb }
         assertEquals(th.sorted(), th)
         assertEquals(-7f, th.first(), 0.001f)
         assertEquals(-4f, th.last(), 0.001f)
     }
 
     @Test fun protectionDesBassesSuitLeVolume() {
-        val calm = Dsp.mbc(EqState(bass = 1000), 0f)
-        val loud = Dsp.mbc(EqState(bass = 1000), 20f)
+        val calm = Dsp.mbc(EqState(limiter = true, bass = 1000), 0f)
+        val loud = Dsp.mbc(EqState(limiter = true, bass = 1000), 20f)
         assertEquals(-7f, calm[0].thresholdDb, 0.001f)
         assertEquals(13f, loud[0].thresholdDb, 0.001f)
-        assertEquals(6f, calm[0].ratio, 0f)
+        assertEquals(6f, calm[0].ratio, 0.01f)
         // Les autres bandes ne sont pas touchées.
         assertTrue(calm.drop(1).all { it.ratio == 1f })
         // Sans basses ajoutées, rien n'est compressé.
-        assertTrue(Dsp.mbc(EqState(), 20f).all { it.ratio == 1f })
+        assertTrue(Dsp.mbc(EqState(limiter = true), 20f).all { it.ratio == 1f })
     }
 
     @Test fun repliAncienAndroid() {
         assertEquals(0, Dsp.legacyBassStrength(0))
-        assertEquals(1000, Dsp.legacyBassStrength(500))
+        assertEquals(1000, Dsp.legacyBassStrength(Dsp.bassFromDb(15f)))
         assertEquals(1000, Dsp.legacyBassStrength(1000))
-        assertTrue(Dsp.legacyBands(EqState(bass = 500)).all { it == 0f })
+        assertTrue(Dsp.legacyBands(EqState(bass = Dsp.bassFromDb(15f))).all { it == 0f })
         assertEquals(listOf(15f, 15f, 0f), Dsp.legacyBands(EqState(bass = 1000)).take(3))
     }
 
@@ -72,9 +73,9 @@ class DspTest {
     }
 
     @Test fun limiteurTransparentSansBoost() {
-        assertEquals(-2f, Dsp.limiter(EqState(), 0f, true).thresholdDb, 0.001f)
-        assertEquals(-5f, Dsp.limiter(EqState(bass = 1000), 0f, true).thresholdDb, 0.001f)
-        assertEquals(-4.5f, Dsp.limiter(EqState(), 3f, true).thresholdDb, 0.001f)
+        assertEquals(-2f, Dsp.limiter(EqState(limiter = true), 0f, true).thresholdDb, 0.001f)
+        assertEquals(-5f, Dsp.limiter(EqState(limiter = true, bass = 1000), 0f, true).thresholdDb, 0.001f)
+        assertEquals(-4.5f, Dsp.limiter(EqState(limiter = true), 3f, true).thresholdDb, 0.001f)
     }
 
     @Test fun avantNeModifieRien() {
@@ -85,6 +86,14 @@ class DspTest {
         val l = Dsp.limiter(n, Dsp.loudnessDb(n.loudness), true)
         assertEquals(1f, l.ratio, 0f)
         assertEquals(0f, l.postGainDb, 0f)
+    }
+
+    @Test fun limiteurDesactiveParDefaut() {
+        val s = EqState(bass = 1000)
+        val l = Dsp.limiter(s, 30f, true)
+        assertEquals("aucune compression", 1f, l.ratio, 0f)
+        assertEquals("gain appliqué en entier, une seule fois", 30f, l.postGainDb + Dsp.inputGainDb(s, 30f), 0f)
+        assertTrue("pas de protection des basses", Dsp.mbc(s, 0f).all { it.ratio == 1f })
     }
 
     @Test fun boostOrigineInchange() {

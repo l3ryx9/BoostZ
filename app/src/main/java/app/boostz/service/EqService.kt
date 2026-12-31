@@ -23,7 +23,7 @@ import app.boostz.compat.Notifs
 import app.boostz.get
 import app.boostz.hearing.HearingMonitor
 import app.boostz.hearing.WarningKind
-import app.boostz.money.Premium
+import app.boostz.edition.Edition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,10 +52,10 @@ class EqService : Service() {
         ContextCompat.registerReceiver(
             this, sessionReceiver, AudioSessionReceiver.filter(), ContextCompat.RECEIVER_EXPORTED
         )
-        // IA automatique : seulement si l'option, le moteur et l'accès Premium sont actifs.
+        // IA automatique : seulement si l'option et le moteur sont actifs, et le module accessible.
         scope.launch {
-            combine(EqEngine.settings, EqEngine.state, Premium.entitled) { settings, state, premium ->
-                settings.aiAuto && state.enabled && premium
+            combine(EqEngine.settings, EqEngine.state, Edition.entitled) { settings, state, entitled ->
+                settings.aiAuto && state.enabled && entitled
             }.distinctUntilChanged().collectLatest { on ->
                 if (on) AiSound.autoLoop(applicationContext)
             }
@@ -79,7 +79,7 @@ class EqService : Service() {
         }
         // Avertissement « trop fort », même si le réglage change sans que BoostZ soit à l'écran.
         scope.launch {
-            EqEngine.state.map { Triple(it.enabled, it.loudness, it.bass) }.distinctUntilChanged()
+            EqEngine.state.map { listOf(it.enabled, it.limiter, it.loudness, it.bass) }.distinctUntilChanged()
                 .collect { HearingMonitor.onBoostChanged(applicationContext) }
         }
         // Toutes les 5 s : protection auditive (sans capture audio) et contrôle du moteur.

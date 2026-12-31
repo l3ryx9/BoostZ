@@ -1,10 +1,9 @@
 package app.boostz.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
@@ -18,11 +17,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -116,17 +116,16 @@ fun BigKnob(
     val latestChange by rememberUpdatedState(onChange)
     val haptic = LocalHapticFeedback.current
 
-    // Pulsation douce du halo : la valeur n'est lue que pendant le dessin (aucune recomposition).
-    val pulse: State<Float> = if (active) {
-        val t = rememberInfiniteTransition(label = "pulse")
-        t.animateFloat(
-            initialValue = 0.75f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse),
-            label = "pulseValue"
-        )
-    } else {
-        remember { mutableStateOf(0f) }
+    // Le halo ne pulse que pendant que l'on tourne la molette. Au repos il est fixe : l'écran
+    // n'est plus redessiné, ce qui économise la batterie.
+    var turning by remember { mutableStateOf(false) }
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(turning) {
+        if (turning) {
+            pulse.animateTo(0.7f, infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse))
+        } else if (pulse.value != 1f) {
+            pulse.animateTo(1f, tween(250))
+        }
     }
 
     Box(
@@ -144,10 +143,13 @@ fun BigKnob(
                 var lastStep = 0
                 detectDragGestures(
                     onDragStart = { o ->
+                        turning = true
                         acc = latestValue
                         last = angleOf(o, size)
                         lastStep = (acc * 30f).toInt()
                     },
+                    onDragEnd = { turning = false },
+                    onDragCancel = { turning = false },
                     onDrag = { change, _ ->
                         change.consume()
                         val a = angleOf(change.position, size)

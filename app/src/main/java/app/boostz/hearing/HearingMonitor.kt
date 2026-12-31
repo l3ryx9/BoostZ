@@ -81,9 +81,10 @@ object HearingMonitor {
         val frame = Analyzer.frame.value
         val signal = frame?.rmsDbfs?.takeIf { it > -90f }
         // Boost appliqué par le moteur, seulement s'il est attaché.
-        // Les basses sont retenues par leur protection : elles comptent pour 6 dB au plus.
+        // Avec le limiteur, les basses sont retenues par leur protection : 6 dB au plus. Sinon, 12 dB.
+        val bassPart = if (state.limiter) minOf(Dsp.bassDb(state.bass) * 0.2f, 6f) else minOf(Dsp.bassDb(state.bass) * 0.45f, 12f)
         val boost = if (state.enabled && EqEngine.status.value.attached) {
-            Dsp.loudnessDb(state.loudness) + minOf(Dsp.bassDb(state.bass) * 0.2f, 6f)
+            Dsp.loudnessDb(state.loudness) + bassPart
         } else 0f
 
         val index = if (playing) Exposure.index(signal, volumeDb, boost) else 0
@@ -129,17 +130,17 @@ object HearingMonitor {
 
     private val boostWarning = BoostWarning()
 
-    /** À appeler à chaque changement du volume ou des basses. */
+    /** À appeler à chaque changement du volume, des basses ou du limiteur. */
     fun onBoostChanged(context: Context) {
         val s = EqEngine.state.value
         val volume = if (s.enabled) Dsp.loudnessDb(s.loudness) else 0f
         val bass = if (s.enabled) Dsp.bassDb(s.bass) else 0f
-        val level = boostWarning.update(volume, bass)
+        val level = boostWarning.update(volume, bass, s.limiter)
         if (!EqEngine.settings.value.hearingAlerts) return
         if (level != null) {
             warn(context.applicationContext, Warning(WarningKind.BOOST, level == BoostWarning.Level.VERY_HIGH))
         } else if (_warning.value?.kind == WarningKind.BOOST &&
-            BoostWarning.level(volume, bass) == BoostWarning.Level.NONE
+            BoostWarning.level(volume, bass, s.limiter) == BoostWarning.Level.NONE
         ) {
             _warning.value = null // redescendu : l'avertissement n'a plus lieu d'être
         }

@@ -187,7 +187,7 @@ fun EqualizerScreen() {
                 Note(tr(K.LEGACY), Warn)
                 Spacer(Modifier.height(12.dp))
             }
-            ToggleRow(tr(K.LIMITER), s.limiter) { EqEngine.setLimiter(it) }
+            ToggleRow(tr(K.LIMITER), s.limiter, tr(K.LIMITER_D)) { EqEngine.setLimiter(it) }
             Spacer(Modifier.height(12.dp))
             if (s.limiter) {
                 ToggleRow(tr(K.CLEAN), s.cleanBoost, tr(K.CLEAN_D)) { EqEngine.setCleanBoost(it) }

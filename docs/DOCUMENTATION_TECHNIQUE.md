@@ -1,4 +1,4 @@
-# Documentation technique : BoostZ 2.3
+# Documentation technique : BoostZ 2.5
 
 ## 1. Organisation
 
@@ -17,10 +17,12 @@ app/src/main/java/app/boostz/
     Spatial.kt          Son 3D : ambiances et rotation (calculs)
   ai/                   BoostZ AI Sound : réseau de neurones, capture, réglages
   hearing/              Indice d'écoute, avertissements, pauses, calibration (extension)
-  money/                Premium.kt (Play Billing), Ads.kt (AdMob + UMP), PurchaseVerifier.kt
   service/              Service de premier plan, démarrage, sessions des lecteurs
   ui/                   Écrans Compose
+app/src/libre/          Édition libre : prises vides à la place des achats et publicités
+app/src/commerciale/    Édition commerciale : Premium (Play Billing), publicités (AdMob + UMP), leurs textes
 app/src/test/           Tests unitaires, lancés à chaque build GitHub
+app/src/testCommerciale/ Tests propres à l'édition commerciale
 ```
 
 ## 2. Chaîne audio
@@ -34,24 +36,21 @@ gain d'entrée -> moteur de basses (4 bandes) -> compresseur (3 bandes, dont pro
 
 Autres effets : `PresetReverb`, `Virtualizer`. Sur Android 6 à 8.1, ou si l'appareil refuse `DynamicsProcessing`, repli sur `Equalizer`, `BassBoost` et `LoudnessEnhancer` : sans compresseur, normaliseur, limiteur, équilibre ni stéréo large.
 
-### +30 dB sur les deux molettes
+### +30 dB sur les deux molettes, limiteur désactivé par défaut
 
-Le code source d'Android (`DPFrequency.cpp`) montre que le limiteur mesure l'énergie moyenne d'un bloc, pas les crêtes, et applique son `postGain` après la limitation, sans écrêtage contrôlé. BoostZ place donc le gain **avant** le limiteur.
+Un son numérique ne peut pas dépasser un niveau maximal : au-delà, les crêtes sont coupées net (écrêtage) et le son grésille. Simulation de l'algorithme d'Android sur 5 morceaux réels déjà forts (-14 dBFS). Ce n'est pas une mesure sur téléphone :
 
-Un son numérique ne peut pas dépasser un niveau maximal. La molette affiche le gain demandé ; le gain obtenu dépend de la musique. Simulation de l'algorithme d'Android sur 5 morceaux réels déjà forts (-14 dBFS). Ce n'est pas une mesure sur téléphone :
-
-| Volume / basses | Niveau global | Graves | Reste de la musique | Échantillons écrêtés |
+| Volume / basses | Limiteur désactivé : niveau global | Écrêtage | Limiteur activé : niveau global | Écrêtage |
 |---|---|---|---|---|
-| 0 / +30 dB | +4,3 dB | +5,8 dB | -0,8 dB | 0,4 % |
-| +15 / +15 dB | +4,6 dB | +5,3 dB | +4,3 dB | 0,4 % |
-| +30 / 0 dB | +7,6 dB | +6,4 dB | +9,9 dB | 6,4 % |
-| +30 / +30 dB | +7,1 dB | +8,3 dB | +4,8 dB | 3,0 % |
+| +10 / 0 dB | +7,7 dB | 10 % | non simulé | |
+| +15 / 0 dB | +9,9 dB | 26 % | non simulé | |
+| +30 / 0 dB | +12,6 dB | 68 % | +7,6 dB | 6 % |
+| 0 / +15 dB | +6,8 dB | 10 % | non simulé | |
+| 0 / +30 dB | +11,3 dB | 47 % | +4,3 dB | 0,4 % |
 
-Sur une musique enregistrée bas (-24 dBFS), +30 dB donnent environ +17 dB réels.
-
-- **Seuil du limiteur** (`Dsp.cleanThreshold`) : -2 dB sans boost, -7 dB jusqu'à +15 dB, puis il remonte à -4 dB à +30 dB pour que la molette continue de monter. C'est ce qui explique les 6 % d'écrêtage tout en haut.
-- **Protection des basses** (`Dsp.mbc`, bande sous 160 Hz) : sans elle, +30 dB de basses feraient baisser le reste de la musique de 7 à 14 dB.
-- « Boost propre » désactivé (Égaliseur) : gain après le limiteur, plus fort mais nettement saturé.
+- **Limiteur désactivé** (`EqState.limiter = false`) : tout le gain est appliqué, sans protection des basses. Plus fort, mais saturé dès +10 dB sur une musique forte.
+- **Limiteur activé** (Égaliseur > Volume et saturation) : gain placé avant le limiteur (`Boost propre`), qui mesure l'énergie moyenne d'un bloc et non les crêtes. Seuil de -2 dB sans boost, -7 dB jusqu'à +15 dB, puis -4 dB à +30 dB. Une protection retient aussi la bande sous 160 Hz : sans elle, le limiteur ferait baisser le reste de la musique de 7 à 14 dB à +30 dB de basses.
+- « Boost propre » désactivé : gain après le limiteur, plus fort mais nettement saturé.
 - Android 6 à 8.1 : pas de limiteur, et le gain réel des basses dépend des effets du téléphone.
 
 ### Avant / Après
@@ -96,8 +95,8 @@ Android ne raccorde la réverbération qu'aux lecteurs qui s'annoncent. En mode 
 |---|---|
 | Android 9 et plus | Tout, selon le fabricant et le lecteur |
 | Android 6 à 8.1 | Boost, basses, égaliseur (nombre de bandes du téléphone), surround, analyseur, IA. Pas de limiteur, d'équilibre, de stéréo large ni de compression |
-| Sans services Google (certains Huawei) | Tout le son. Ni achat, ni publicité |
-| Android 5.1 et plus anciens | Non pris en charge : AdMob exige Android 6 |
+| Sans services Google (certains Huawei) | Tout |
+| Android 5.1 et plus anciens | Non pris en charge |
 
 - Android 6 couvre 99,7 % des appareils actifs (données Google d'octobre 2026).
 - Effets : si l'appareil refuse trois fois de suite les réglages de `DynamicsProcessing`, BoostZ passe aux effets classiques pendant dix minutes.
@@ -105,15 +104,16 @@ Android ne raccorde la réverbération qu'aux lecteurs qui s'annoncent. En mode 
 - Arrière-plan : le module Compatibilité signale l'économie de batterie et ouvre le bon réglage.
 - Téléphones lents : l'IA espace ses écoutes pour ne pas dépasser environ 5 % du processeur.
 - **Pages mémoire de 16 Ko** : l'application n'a pas de code natif propre, mais Compose en embarque un peu. Le workflow Compatibilité vérifie l'APK. En cas d'alerte, ajouter `implementation("androidx.graphics:graphics-path:1.1.0")` dans `app/build.gradle.kts`.
+- Batterie : au repos, l'accueil n'a aucune animation. Le halo d'une molette ne pulse que pendant qu'on la tourne.
 - Diagnostic : Studio > Compatibilité > Partager le diagnostic. Utile pour vos testeurs.
 
 ## 4. Protection auditive
 
 ### Avertissement « trop fort »
 
-`BoostWarning` avertit une fois par palier : volume au-dessus de +15 dB ou basses au-dessus de +20 dB (orange), volume à +24 dB ou basses à +27 dB (rouge). Il faut redescendre de 3 dB sous le palier pour être averti de nouveau.
+`BoostWarning` avertit une fois par palier : volume au-dessus de +15 dB ou basses au-dessus de +20 dB (orange), volume à +24 dB ou basses à +27 dB (rouge). Limiteur désactivé (par défaut), le son réel est plus fort : les paliers sont 5 dB plus bas, soit +10 et +15 dB (orange), +19 et +22 dB (rouge). Il faut redescendre de 3 dB sous le palier pour être averti de nouveau.
 
-- BoostZ à l'écran : une fenêtre descend du haut, avec « Baisser » (+15 dB de volume et +20 dB de basses au maximum) et « OK ». Elle disparaît après 12 s.
+- BoostZ à l'écran : une fenêtre descend du haut, avec « Baisser » (ramène juste sous le palier orange) et « OK ». Elle disparaît après 12 s.
 - BoostZ en arrière-plan : notification prioritaire avec le même bouton. Android peut la rendre discrète si l'utilisateur a changé ses réglages, et rien ne s'affiche sans l'autorisation de notification.
 - Les alertes d'écoute et les pauses utilisent le même affichage. Tout se coupe dans Studio > Protection auditive.
 
@@ -158,7 +158,18 @@ Pour aller plus loin : remplacer `AiTuner.TARGETS` par un petit modèle entraîn
 
 ## 7. Monétisation
 
-> **Actuellement désactivée.** `BOOSTZ_FREE_ACCESS=true` (valeur par défaut) ouvre tout, ne démarre ni les achats ni les publicités et masque les écrans Premium. Le code reste en place : pour la version commerciale, mettez `BOOSTZ_FREE_ACCESS=false` dans `gradle.properties` ou cochez « Version commerciale » dans Actions. Si vous publiez la version ouverte, retirez d'abord AdMob du manifeste et du script Gradle : son autorisation d'identifiant publicitaire resterait déclarée.
+Le projet a deux éditions, compilées à partir du même code :
+
+| | Libre (par défaut) | Commerciale |
+|---|---|---|
+| Modules | Tous ouverts | Certains réservés au Premium |
+| Bibliothèques AdMob, UMP, Play Billing | Absentes de l'APK | Présentes |
+| Accès à Internet | Non déclaré | Oui |
+| Commande | `assembleLibreRelease` | `assembleCommercialeRelease` |
+
+Le code commun n'appelle que `Edition` et les fonctions `Edition…` de `EditionUi.kt`. Chaque édition fournit sa version de ces deux fichiers : une modification de l'une doit garder les mêmes noms dans l'autre. Le workflow Compatibilité compile et teste les deux, pour que le code mis de côté reste utilisable.
+
+La suite de cette partie concerne l'édition commerciale.
 
 ### Premium
 - Produit intégré (non-abonnement) à créer dans la Play Console : **`boostz_premium_lifetime`**, 3,99 € en France, prix par pays gérés par Google.
@@ -176,7 +187,7 @@ Pour aller plus loin : remplacer `AiTuner.TARGETS` par un petit modèle entraîn
 ## 8. Avant la publication
 
 1. **Clé de signature stable** : secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Le workflow produit alors aussi le fichier `.aab`. Conservez une copie de la clé.
-2. Politique de confidentialité en ligne (obligatoire : micro et publicité).
-3. Play Console : déclarer les publicités, la sécurité des données et le service de premier plan `specialUse`.
-4. Remplacer les identifiants AdMob de test.
+2. Politique de confidentialité en ligne (obligatoire : autorisation micro).
+3. Play Console : déclarer la sécurité des données et le service de premier plan `specialUse`.
+4. Édition commerciale seulement : déclarer les publicités et remplacer les identifiants AdMob de test.
 5. Faire relire les traductions par des locuteurs natifs.

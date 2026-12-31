@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.boostz.K
+import app.boostz.M
 import app.boostz.money.Ads
 import app.boostz.money.BillingMessage
 import app.boostz.money.Premium
@@ -38,13 +39,13 @@ fun PremiumScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) { Premium.refresh() }
     DisposableEffect(Unit) { onDispose { Premium.clearMessage() } }
 
-    PageScaffold(tr(K.PREMIUM), onBack) {
+    PageScaffold(tr(M.PREMIUM), onBack) {
         GlassCard(highlighted = true) {
-            Text(tr(K.PR_SUB), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Lime)
+            Text(tr(M.PR_SUB), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Lime)
             Spacer(Modifier.height(12.dp))
             listOf(
-                tr(K.AI_TITLE), tr(K.PR_NO_ADS), tr(K.PR_STUDIO), tr(K.M_SURROUND), tr(K.M_BASS),
-                tr(K.M_SMART), tr(K.PR_PROFILES)
+                tr(K.AI_TITLE), tr(M.PR_NO_ADS), tr(M.PR_STUDIO), tr(K.M_SURROUND), tr(K.M_BASS),
+                tr(K.M_SMART), tr(M.PR_PROFILES)
             ).forEach { line ->
                 Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Check, contentDescription = null, tint = Aqua, modifier = Modifier.size(20.dp))
@@ -54,20 +55,20 @@ fun PremiumScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             if (owned) {
-                Text(tr(K.PR_OWNED), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Lime)
+                Text(tr(M.PR_OWNED), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Lime)
             } else {
                 // Le prix vient toujours de Google Play (3,99 € en France, adapté par pays).
-                BoostButton(tr(K.PR_BUY) + (price?.let { " · $it" } ?: "")) {
+                BoostButton(tr(M.PR_BUY) + (price?.let { " · $it" } ?: "")) {
                     context.findActivity()?.let { Premium.buy(it) }
                 }
                 Spacer(Modifier.height(8.dp))
-                BoostButton(tr(K.PR_RESTORE), primary = false) { Premium.refresh(userRequested = true) }
+                BoostButton(tr(M.PR_RESTORE), primary = false) { Premium.refresh(userRequested = true) }
             }
             BillingNotice()
         }
         if (!owned) RewardCard()
         if (privacy) {
-            BoostButton(tr(K.PRIVACY), primary = false) {
+            BoostButton(tr(M.PRIVACY), primary = false) {
                 context.findActivity()?.let { Ads.showPrivacyOptions(it) }
             }
         }
@@ -79,11 +80,11 @@ private fun BillingNotice() {
     val message by Premium.message.collectAsStateWithLifecycle()
     val text = when (message) {
         BillingMessage.NONE -> return
-        BillingMessage.UNAVAILABLE -> tr(K.PR_UNAVAILABLE)
-        BillingMessage.ERROR -> tr(K.PR_ERROR)
-        BillingMessage.PENDING -> tr(K.PR_PENDING)
-        BillingMessage.RESTORED -> tr(K.PR_RESTORED)
-        BillingMessage.NOTHING_TO_RESTORE -> tr(K.PR_NOTHING)
+        BillingMessage.UNAVAILABLE -> tr(M.PR_UNAVAILABLE)
+        BillingMessage.ERROR -> tr(M.PR_ERROR)
+        BillingMessage.PENDING -> tr(M.PR_PENDING)
+        BillingMessage.RESTORED -> tr(M.PR_RESTORED)
+        BillingMessage.NOTHING_TO_RESTORE -> tr(M.PR_NOTHING)
     }
     Spacer(Modifier.height(10.dp))
     Note(text, if (message == BillingMessage.RESTORED) Lime else Warn)
@@ -96,8 +97,8 @@ private fun RewardCard() {
     val entitled by Premium.entitled.collectAsStateWithLifecycle()
     val ready by Ads.rewardedReady.collectAsStateWithLifecycle()
     when {
-        entitled -> GlassCard { Note(tr(K.PR_TEMP), Lime) }
-        ready -> BoostButton(tr(K.PR_REWARD), primary = false) {
+        entitled -> GlassCard { Note(tr(M.PR_TEMP), Lime) }
+        ready -> BoostButton(tr(M.PR_REWARD), primary = false) {
             context.findActivity()?.let { Ads.showRewarded(it) }
         }
     }
@@ -115,12 +116,12 @@ fun PremiumGate(description: String, onPremium: () -> Unit, content: @Composable
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Lock, contentDescription = null, tint = Lime, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(10.dp))
-            CardTitle(tr(K.UNLOCK))
+            CardTitle(tr(M.UNLOCK))
         }
         Spacer(Modifier.height(8.dp))
         Note(description)
         Spacer(Modifier.height(14.dp))
-        BoostButton(tr(K.PR_BUY), onClick = onPremium)
+        BoostButton(tr(M.PR_BUY), onClick = onPremium)
     }
     RewardCard()
 }

@@ -1,7 +1,17 @@
 # Rapport des modifications
 
+## 2.4.1 vers 2.5.0
+- **Publicités et achats retirés** de l'application : ni bibliothèque AdMob, ni Play Billing, ni textes Premium, ni accès à Internet. Le code est conservé dans `app/src/commerciale`, avec ses tests.
+- **Molettes** : le halo ne pulse plus que pendant la rotation. Au repos, plus rien ne redessine l'accueil.
+
+## 2.3.0 vers 2.4.1
+- **Limiteur désactivé par défaut** : son plus fort, mais saturé. Une installation existante garde le réglage enregistré.
+- Avertissements 5 dB plus tôt quand le limiteur est désactivé.
+- Le bouton « Baisser » ramène toujours sous le palier d'alerte.
+- Maximum des molettes : +30 dB (la 2.4.0 montait à +50 dB, abandonné).
+
 ## 2.2.0 vers 2.3.0
-- **Tout est ouvert** : plus de Premium, de cadenas ni de publicité. Le code d'achat est coupé, pas effacé (`BOOSTZ_FREE_ACCESS`).
+- **Tout est ouvert** : plus de Premium, de cadenas ni de publicité. Le code d'achat est conservé.
 - **+30 dB sur les deux molettes**, sans réglage à activer. Nouvelle protection des basses et nouveau seuil de limiteur. Les réglages de basses déjà enregistrés gardent leur nombre de décibels.
 - **Accueil** : deux gros boutons, sans défilement, à la taille de l'écran. « En cours de lecture » passe dans Studio, Avant / Après dans Égaliseur, IA et Son 3D.
 - **Avertissement « trop fort »** : fenêtre dans l'application, notification prioritaire en arrière-plan, bouton « Baisser ».

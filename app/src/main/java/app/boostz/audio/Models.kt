@@ -6,11 +6,12 @@ import app.boostz.ai.SoundType
 import app.boostz.ai.Taste
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 const val BAND_COUNT = 10
 const val MAX_DB = 12f
 
-/** Loudness : 0..100 % => 0..30 dB (post-gain du limiteur, comme l'original). */
+/** Loudness : 0..100 % => 0..30 dB. */
 const val LOUDNESS_MAX_DB = 30f
 
 /** Clarté : légère mise en avant des voix et des détails. */
@@ -56,7 +57,7 @@ data class EqState(
     val customBands: List<Float> = List(BAND_COUNT) { 0f },
     val reverb: Int = 0,        // index dans REVERB_NAMES
     val balance: Float = 0f,    // -1 (gauche) .. +1 (droite)
-    val limiter: Boolean = true,
+    val limiter: Boolean = false,       // désactivé par défaut : son plus fort, mais il sature
     val presetName: String? = null,     // null = Personnalisé
     val virtualizer: Int = 0,           // 0..1000 (intensité du son 3D)
     val spatialMode: SpatialMode = SpatialMode.MUSIC,
@@ -124,8 +125,8 @@ val PRESETS = listOf(
 
 // ---------------------------------------------------------------- JSON
 
-/** 3 : la molette des basses va jusqu'à +30 dB (avant : +15 dB). */
-private const val STATE_VERSION = 3
+/** Échelle des molettes : 2 et avant, basses +15 dB ; 4, volume et basses +50 dB ; 3 et 5, +30 dB. */
+private const val STATE_VERSION = 5
 
 fun EqState.toJson(): JSONObject {
     val o = JSONObject()
@@ -171,19 +172,24 @@ fun eqStateFromJson(o: JSONObject): EqState {
     val custom = List(BAND_COUNT) { i ->
         (customArr?.optDouble(i, 0.0) ?: 0.0).toFloat().coerceIn(-MAX_DB, MAX_DB)
     }
+    // Anciennes sauvegardes et profils partagés : même nombre de décibels sur la nouvelle échelle.
+    val version = o.optInt("v", 2)
+    val oldLoudMax = if (version == 4) 50f else LOUDNESS_MAX_DB
+    val oldBassMax = if (version < 3) 15f else if (version == 4) 50f else BASS_MAX_DB
+    val loudness = o.optInt("loud", 0).coerceIn(0, 100) * oldLoudMax / LOUDNESS_MAX_DB
+    val bass = o.optInt("bass", 0).coerceIn(0, 1000) * oldBassMax / BASS_MAX_DB
     return EqState(
         enabled = o.optBoolean("enabled", false),
         bands = bands,
-        // Anciennes sauvegardes : même nombre de décibels sur la nouvelle échelle.
-        bass = (o.optInt("bass", 0) / (if (o.optInt("v", 2) < 3) 2 else 1)).coerceIn(0, 1000),
-        loudness = o.optInt("loud", 0).coerceIn(0, 100),
+        bass = bass.roundToInt().coerceAtMost(1000),
+        loudness = loudness.roundToInt().coerceAtMost(100),
         eqOn = o.optBoolean("eqOn", true),
         wide = o.optBoolean("wide", false),
         clarity = o.optBoolean("clar", false),
         customBands = custom,
         reverb = o.optInt("rev", 0).coerceIn(0, REVERB_NAMES.lastIndex),
         balance = o.optDouble("bal", 0.0).toFloat().coerceIn(-1f, 1f),
-        limiter = o.optBoolean("lim", true),
+        limiter = o.optBoolean("lim", false),
         presetName = if (preset.isEmpty()) null else preset,
         virtualizer = o.optInt("virt", 0).coerceIn(0, 1000),
         spatialMode = enumOr(o.optString("smode", ""), SpatialMode.MUSIC),

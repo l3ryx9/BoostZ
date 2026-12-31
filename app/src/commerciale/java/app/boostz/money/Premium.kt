@@ -34,8 +34,7 @@ enum class BillingMessage { NONE, UNAVAILABLE, ERROR, PENDING, RESTORED, NOTHING
  * - Un remboursement retire l'achat de la réponse de Play : Premium est alors retiré,
  *   mais uniquement quand la requête a réussi.
  * - [entitled] : achat, ou accès temporaire gagné avec une vidéo récompensée.
- * - Aucun achat n'est jamais simulé. BuildConfig.FREE_ACCESS (réglage par défaut)
- *   ouvre tout, sans achat ni publicité, et masque les écrans Premium.
+ * - Aucun achat n'est jamais simulé. L'édition libre ne contient pas ce fichier.
  */
 object Premium : PurchasesUpdatedListener {
     const val PRODUCT_ID = "boostz_premium_lifetime"
@@ -51,7 +50,7 @@ object Premium : PurchasesUpdatedListener {
     private val _owned = MutableStateFlow(false)
     val owned: StateFlow<Boolean> = _owned.asStateFlow()
 
-    private val _entitled = MutableStateFlow(BuildConfig.FREE_ACCESS)
+    private val _entitled = MutableStateFlow(false)
     val entitled: StateFlow<Boolean> = _entitled.asStateFlow()
 
     /** Prix localisé fourni par Google Play (jamais écrit en dur). */
@@ -65,8 +64,7 @@ object Premium : PurchasesUpdatedListener {
 
     @Synchronized
     fun init(context: Context) {
-        // Accès libre : Google Play Billing n'est même pas démarré.
-        if (BuildConfig.FREE_ACCESS || client != null) return
+        if (client != null) return
         appContext = context.applicationContext
         _owned.value = prefs().getBoolean("owned", false)
         publish()
@@ -84,8 +82,7 @@ object Premium : PurchasesUpdatedListener {
     private fun prefs() = appContext.getSharedPreferences("boostz_premium", Context.MODE_PRIVATE)
 
     private fun publish() {
-        _entitled.value = BuildConfig.FREE_ACCESS || _owned.value ||
-            SystemClock.elapsedRealtime() < rewardUntil
+        _entitled.value = _owned.value || SystemClock.elapsedRealtime() < rewardUntil
     }
 
     /** Vidéo récompensée : une heure d'accès (perdue si le processus s'arrête). */

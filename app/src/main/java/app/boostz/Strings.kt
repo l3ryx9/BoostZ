@@ -32,16 +32,13 @@ enum class K {
     DEV_USB, DEV_SAVE, DEV_AUTO, DEV_SAVED, DEV_NOTE, SPEC_WHY,
     SPEC_ALLOW, SPEC_NONE, SPEC_LOW, SPEC_MID, SPEC_HIGH, NAME,
     SAVE, APPLY, RENAME, DELETE, SHARE, IMPORT,
-    IMPORT_HINT, IMPORT_FAIL, NAME_TAKEN, NO_PROFILE, FREE_ONE, GOAL_BASS,
-    GOAL_VOICE, GOAL_CLARITY, GOAL_DIALOG, GOAL_MUSIC, GOAL_HEADPHONES, HEAR_TITLE,
-    HEAR_SHORT, HEAR_D, HEAR_NORMAL, HEAR_HIGH, HEAR_VERY_HIGH, HEAR_LOWER,
-    HEAR_LOWER_BTN, HEAR_BREAK_TITLE, HEAR_BREAK_TEXT, HEAR_INDEX, HEAR_ALERTS, HEAR_THRESHOLD,
-    HEAR_BREAK_EVERY, HEAR_LISTENED, HEAR_VOLUME, HEAR_LIVE, HEAR_EST, HEAR_DISCLAIMER,
-    HEAR_BG, PREMIUM, PR_SUB, PR_NO_ADS, PR_STUDIO, PR_PROFILES,
-    PR_BUY, PR_RESTORE, PR_OWNED, PR_REWARD, PR_TEMP, PR_UNAVAILABLE,
-    PR_ERROR, PR_PENDING, PR_RESTORED, PR_NOTHING, PRIVACY, OK,
-    CANCEL, SIGNAL, PEAK, HEAR_SPK, SECURITY, TONE,
-    UNLOCK, AI_TITLE, AI_D, AI_AUTO, AI_HEARD, AI_IDLE,
+    IMPORT_HINT, IMPORT_FAIL, NAME_TAKEN, NO_PROFILE, GOAL_BASS, GOAL_VOICE,
+    GOAL_CLARITY, GOAL_DIALOG, GOAL_MUSIC, GOAL_HEADPHONES, HEAR_TITLE, HEAR_SHORT,
+    HEAR_D, HEAR_NORMAL, HEAR_HIGH, HEAR_VERY_HIGH, HEAR_LOWER, HEAR_LOWER_BTN,
+    HEAR_BREAK_TITLE, HEAR_BREAK_TEXT, HEAR_INDEX, HEAR_ALERTS, HEAR_THRESHOLD, HEAR_BREAK_EVERY,
+    HEAR_LISTENED, HEAR_VOLUME, HEAR_LIVE, HEAR_EST, HEAR_DISCLAIMER, HEAR_BG,
+    OK, CANCEL, SIGNAL, PEAK, HEAR_SPK, SECURITY,
+    TONE, AI_TITLE, AI_D, AI_AUTO, AI_HEARD, AI_IDLE,
     AI_LISTENING, AI_NOSIGNAL, AI_UNAVAILABLE, AI_ONCE, AI_GOAL, AI_NOTE,
     TY_VOICE, TY_SINGING, TY_MUSIC, TY_ACTION, BEFORE, AFTER,
     COMPAT, COMPAT_D, CO_DEVICE, CO_BATTERY, CO_BATTERY_D, CO_BATTERY_OK,
@@ -50,7 +47,7 @@ enum class K {
     SP_TURN, SP_PARTIAL, W_BOOST_HIGH, W_BOOST_HIGH_TEXT, W_BOOST_VERY, W_BOOST_VERY_TEXT,
     W_LOWER, AI_AUTO_D, TY_ACOUSTIC, TY_JAZZ, TY_METAL, TY_RNB,
     TY_REGGAE, TY_LATIN, TY_AMBIENT, TN_GOOD, TN_DARK, TN_BRIGHT,
-    TN_BOOMY, TN_THIN, TASTE, TASTE_D, TASTE_VOICE
+    TN_BOOMY, TN_THIN, TASTE, TASTE_D, TASTE_VOICE, LIMITER_D
 }
 
 object I18n {
@@ -167,7 +164,6 @@ object I18n {
         K.IMPORT_FAIL to arrayOf("Profil non reconnu", "Profile not recognized", "Perfil no reconocido", "Профиль не распознан", "无法识别的配置", "Profilo non riconosciuto", "Profil nicht erkannt", "Perfil não reconhecido"),
         K.NAME_TAKEN to arrayOf("Nom vide ou déjà utilisé", "Name empty or already used", "Nombre vacío o ya usado", "Пустое или занятое имя", "名称为空或已使用", "Nome vuoto o già usato", "Name leer oder vergeben", "Nome vazio ou já usado"),
         K.NO_PROFILE to arrayOf("Aucun profil enregistré", "No saved profile", "Ningún perfil guardado", "Нет сохранённых профилей", "没有已保存的配置", "Nessun profilo salvato", "Kein gespeichertes Profil", "Nenhum perfil salvo"),
-        K.FREE_ONE to arrayOf("Version gratuite : 1 profil. Premium : illimité.", "Free: 1 profile. Premium: unlimited.", "Gratis: 1 perfil. Premium: ilimitados.", "Бесплатно: 1 профиль. Premium: без ограничений.", "免费版：1 个配置。高级版：无限。", "Gratis: 1 profilo. Premium: illimitati.", "Kostenlos: 1 Profil. Premium: unbegrenzt.", "Grátis: 1 perfil. Premium: ilimitados."),
         K.GOAL_BASS to arrayOf("Améliorer les basses", "Improve bass", "Mejorar graves", "Улучшить басы", "增强低音", "Migliora i bassi", "Bässe verbessern", "Melhorar graves"),
         K.GOAL_VOICE to arrayOf("Améliorer les voix", "Improve voices", "Mejorar voces", "Улучшить голоса", "增强人声", "Migliora le voci", "Stimmen verbessern", "Melhorar vozes"),
         K.GOAL_CLARITY to arrayOf("Améliorer la clarté", "Improve clarity", "Mejorar claridad", "Улучшить чёткость", "提升清晰度", "Migliora la chiarezza", "Klarheit verbessern", "Melhorar clareza"),
@@ -194,22 +190,6 @@ object I18n {
         K.HEAR_EST to arrayOf("Calcul : volume + boost (signal non analysé)", "Based on: volume + boost (signal not analyzed)", "Cálculo: volumen + boost (señal no analizada)", "Расчёт: громкость + усиление (без анализа)", "依据：音量 + 增益（未分析信号）", "Calcolo: volume + boost (segnale non analizzato)", "Grundlage: Lautstärke + Boost (ohne Signal)", "Cálculo: volume + boost (sinal não analisado)"),
         K.HEAR_DISCLAIMER to arrayOf("Cet indice n'est pas une mesure en dB SPL ou dB(A). Le niveau réel dépend de votre casque, qui n'est pas calibré. Il ne remplace pas un avis médical.", "This index is not a dB SPL or dB(A) measurement. Real loudness depends on your uncalibrated headphones. It does not replace medical advice.", "Este índice no es una medida en dB SPL o dB(A). El nivel real depende de sus auriculares, sin calibrar. No sustituye un consejo médico.", "Это не измерение в дБ SPL или дБ(A). Реальный уровень зависит от некалиброванных наушников. Не заменяет консультацию врача.", "该指数并非 dB SPL 或 dB(A) 测量值。实际响度取决于未经校准的耳机。不能替代医疗建议。", "Non è una misura in dB SPL o dB(A). Il livello reale dipende dalle cuffie, non calibrate. Non sostituisce un parere medico.", "Kein Messwert in dB SPL oder dB(A). Der echte Pegel hängt von Ihren unkalibrierten Kopfhörern ab. Ersetzt keinen ärztlichen Rat.", "Este índice não é uma medida em dB SPL ou dB(A). O nível real depende do fone, não calibrado. Não substitui orientação médica."),
         K.HEAR_BG to arrayOf("Alertes en arrière-plan quand le moteur est actif.", "Background alerts while the engine is running.", "Alertas en segundo plano con el motor activo.", "Фоновые предупреждения при включённом движке.", "引擎运行时提供后台提醒。", "Avvisi in background con il motore attivo.", "Hintergrundwarnungen bei aktiver Engine.", "Alertas em segundo plano com o motor ativo."),
-        K.PREMIUM to arrayOf("BoostZ Premium", "BoostZ Premium", "BoostZ Premium", "BoostZ Premium", "BoostZ 高级版", "BoostZ Premium", "BoostZ Premium", "BoostZ Premium"),
-        K.PR_SUB to arrayOf("Achat unique, à vie", "One-time purchase, lifetime", "Compra única, de por vida", "Разовая покупка навсегда", "一次购买，永久使用", "Acquisto unico, a vita", "Einmalkauf, dauerhaft", "Compra única, vitalícia"),
-        K.PR_NO_ADS to arrayOf("Aucune publicité", "No ads", "Sin anuncios", "Без рекламы", "无广告", "Nessuna pubblicità", "Keine Werbung", "Sem anúncios"),
-        K.PR_STUDIO to arrayOf("Tous les modules BoostZ Studio", "All BoostZ Studio modules", "Todos los módulos de BoostZ Studio", "Все модули BoostZ Studio", "全部 BoostZ Studio 模块", "Tutti i moduli BoostZ Studio", "Alle BoostZ-Studio-Module", "Todos os módulos do BoostZ Studio"),
-        K.PR_PROFILES to arrayOf("Profils personnalisés illimités", "Unlimited custom profiles", "Perfiles personalizados ilimitados", "Профили без ограничений", "无限自定义配置", "Profili personalizzati illimitati", "Unbegrenzte eigene Profile", "Perfis personalizados ilimitados"),
-        K.PR_BUY to arrayOf("Obtenir Premium", "Get Premium", "Obtener Premium", "Купить Premium", "获取高级版", "Ottieni Premium", "Premium holen", "Obter Premium"),
-        K.PR_RESTORE to arrayOf("Restaurer mes achats", "Restore purchases", "Restaurar compras", "Восстановить покупки", "恢复购买", "Ripristina acquisti", "Käufe wiederherstellen", "Restaurar compras"),
-        K.PR_OWNED to arrayOf("Premium actif. Merci !", "Premium active. Thank you!", "Premium activo. ¡Gracias!", "Premium активен. Спасибо!", "高级版已启用，谢谢！", "Premium attivo. Grazie!", "Premium aktiv. Danke!", "Premium ativo. Obrigado!"),
-        K.PR_REWARD to arrayOf("Voir une vidéo : 1 h d'accès", "Watch a video: 1 h access", "Ver un vídeo: 1 h de acceso", "Видео за 1 ч доступа", "观看视频：解锁 1 小时", "Guarda un video: 1 h di accesso", "Video ansehen: 1 Std. Zugang", "Ver um vídeo: 1 h de acesso"),
-        K.PR_TEMP to arrayOf("Accès temporaire actif", "Temporary access active", "Acceso temporal activo", "Временный доступ активен", "临时访问已启用", "Accesso temporaneo attivo", "Zeitlich begrenzter Zugang aktiv", "Acesso temporário ativo"),
-        K.PR_UNAVAILABLE to arrayOf("Boutique indisponible. Installez l'application depuis Google Play et vérifiez la connexion.", "Store unavailable. Install the app from Google Play and check your connection.", "Tienda no disponible. Instale la app desde Google Play y revise la conexión.", "Магазин недоступен. Установите из Google Play и проверьте сеть.", "商店不可用。请从 Google Play 安装并检查网络。", "Store non disponibile. Installa l'app da Google Play e controlla la connessione.", "Store nicht verfügbar. App aus Google Play installieren und Verbindung prüfen.", "Loja indisponível. Instale pelo Google Play e verifique a conexão."),
-        K.PR_ERROR to arrayOf("L'opération a échoué. Réessayez.", "The operation failed. Try again.", "La operación falló. Inténtelo de nuevo.", "Ошибка. Повторите попытку.", "操作失败，请重试。", "Operazione non riuscita. Riprova.", "Vorgang fehlgeschlagen. Bitte erneut versuchen.", "A operação falhou. Tente novamente."),
-        K.PR_PENDING to arrayOf("Paiement en attente de validation.", "Payment pending approval.", "Pago pendiente de validación.", "Платёж ожидает подтверждения.", "付款待确认。", "Pagamento in attesa di conferma.", "Zahlung wird noch bestätigt.", "Pagamento aguardando confirmação."),
-        K.PR_RESTORED to arrayOf("Achat restauré.", "Purchase restored.", "Compra restaurada.", "Покупка восстановлена.", "已恢复购买。", "Acquisto ripristinato.", "Kauf wiederhergestellt.", "Compra restaurada."),
-        K.PR_NOTHING to arrayOf("Aucun achat à restaurer.", "No purchase to restore.", "No hay compras que restaurar.", "Нет покупок для восстановления.", "没有可恢复的购买。", "Nessun acquisto da ripristinare.", "Kein Kauf wiederherzustellen.", "Nenhuma compra para restaurar."),
-        K.PRIVACY to arrayOf("Choix publicitaires (RGPD)", "Ad privacy choices", "Opciones de privacidad de anuncios", "Настройки конфиденциальности рекламы", "广告隐私选项", "Scelte privacy pubblicità", "Datenschutz für Werbung", "Privacidade de anúncios"),
         K.OK to arrayOf("OK", "OK", "Aceptar", "ОК", "确定", "OK", "OK", "OK"),
         K.CANCEL to arrayOf("Annuler", "Cancel", "Cancelar", "Отмена", "取消", "Annulla", "Abbrechen", "Cancelar"),
         K.SIGNAL to arrayOf("Niveau numérique du signal", "Digital signal level", "Nivel digital de la señal", "Цифровой уровень сигнала", "数字信号电平", "Livello digitale del segnale", "Digitaler Signalpegel", "Nível digital do sinal"),
@@ -217,7 +197,6 @@ object I18n {
         K.HEAR_SPK to arrayOf("Haut-parleur : indicateur affiché, sans notification.", "Speaker: indicator shown, no notifications.", "Altavoz: se muestra el indicador, sin notificaciones.", "Динамик: только индикатор, без уведомлений.", "扬声器：仅显示指示，不发送通知。", "Altoparlante: solo indicatore, nessuna notifica.", "Lautsprecher: nur Anzeige, keine Benachrichtigung.", "Alto-falante: só o indicador, sem notificações."),
         K.SECURITY to arrayOf("Volume et saturation", "Volume and clipping", "Volumen y saturación", "Громкость и искажения", "音量与失真", "Volume e distorsione", "Lautstärke und Verzerrung", "Volume e distorção"),
         K.TONE to arrayOf("Tonalité", "Tone", "Tono", "Тембр", "音调", "Tono", "Klang", "Tonalidade"),
-        K.UNLOCK to arrayOf("Module Premium", "Premium module", "Módulo Premium", "Модуль Premium", "高级模块", "Modulo Premium", "Premium-Modul", "Módulo Premium"),
         K.AI_TITLE to arrayOf("BoostZ AI Sound", "BoostZ AI Sound", "BoostZ AI Sound", "BoostZ AI Sound", "BoostZ AI Sound", "BoostZ AI Sound", "BoostZ AI Sound", "BoostZ AI Sound"),
         K.AI_D to arrayOf("Reconnaît le son et s'adapte tout seul", "Recognizes the sound and adapts by itself", "Reconoce el sonido y se adapta solo", "Распознаёт звук и настраивается сам", "识别声音并自动调整", "Riconosce il suono e si adatta da solo", "Erkennt den Klang und passt sich an", "Reconhece o som e se adapta sozinho"),
         K.AI_AUTO to arrayOf("IA automatique", "Automatic AI", "IA automática", "Автоматический ИИ", "自动 AI", "IA automatica", "Automatische KI", "IA automática"),
@@ -275,7 +254,8 @@ object I18n {
         K.TN_THIN to arrayOf("Basses faibles : l'IA les renforce.", "Weak bass: the AI boosts it.", "Graves débiles: la IA los refuerza.", "Слабый бас: ИИ усиливает его.", "低音偏弱：AI 进行增强。", "Bassi deboli: l'IA li rinforza.", "Schwacher Bass: Die KI verstärkt ihn.", "Graves fracos: a IA reforça."),
         K.TASTE to arrayOf("Vos goûts", "Your taste", "Sus gustos", "Ваш вкус", "您的偏好", "I tuoi gusti", "Ihr Geschmack", "Seu gosto"),
         K.TASTE_D to arrayOf("Retenus sur ce téléphone et réappliqués à ce style.", "Remembered on this phone and reapplied to this style.", "Se guardan en este teléfono y se aplican a este estilo.", "Сохраняются на телефоне и применяются к этому стилю.", "保存在此手机上，并应用于该风格。", "Memorizzati su questo telefono e riapplicati a questo stile.", "Auf diesem Gerät gespeichert und für diesen Stil wieder angewendet.", "Guardado neste celular e reaplicado a este estilo."),
-        K.TASTE_VOICE to arrayOf("Voix", "Voice", "Voz", "Голос", "人声", "Voce", "Stimme", "Voz")
+        K.TASTE_VOICE to arrayOf("Voix", "Voice", "Voz", "Голос", "人声", "Voce", "Stimme", "Voz"),
+        K.LIMITER_D to arrayOf("Désactivé : plus fort, mais le son sature. Activé : moins fort, son propre.", "Off: louder, but distorted. On: quieter, clean sound.", "Apagado: más fuerte, pero saturado. Encendido: menos fuerte, sonido limpio.", "Выкл.: громче, но с искажениями. Вкл.: тише, чистый звук.", "关闭：更响但会失真。开启：较轻但更干净。", "Disattivato: più forte ma distorto. Attivato: meno forte, suono pulito.", "Aus: lauter, aber verzerrt. An: leiser, sauberer Klang.", "Desligado: mais alto, porém distorcido. Ligado: menos alto, som limpo.")
     )
 
     /** Identifiant interne des préréglages (inchangé, sauvegardé dans l'état) → clé de texte. */

@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -72,15 +71,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import app.boostz.BuildConfig
 import app.boostz.K
 import app.boostz.Lang
 import app.boostz.I18n
 import app.boostz.tr
 import app.boostz.audio.EqEngine
 import app.boostz.hearing.HearingMonitor
-import app.boostz.money.Ads
-import app.boostz.money.Premium
+import app.boostz.edition.Edition
 import kotlinx.coroutines.delay
 
 @Composable
@@ -91,18 +88,14 @@ fun BoostRoot() {
         var intro by rememberSaveable { mutableStateOf(!EqEngine.settings.value.introSeen) }
         var page by rememberSaveable { mutableStateOf<Page?>(null) }
         val context = LocalContext.current
-        val entitled by Premium.entitled.collectAsStateWithLifecycle()
 
         val close: () -> Unit = {
             val natural = page?.natural == true
             page = null
-            if (natural) context.findActivity()?.let { Ads.onNaturalTransition(it) }
+            if (natural) context.findActivity()?.let { Edition.onModuleClosed(it) }
         }
 
-        // Consentement puis publicités : après l'intro, et jamais en Premium.
-        LaunchedEffect(intro, entitled) {
-            if (!intro && !entitled) context.findActivity()?.let { Ads.start(it) }
-        }
+        EditionEffects(intro)
         // Protection auditive active dès que l'application est visible, même moteur arrêté.
         val owner = LocalLifecycleOwner.current
         LaunchedEffect(owner) {
@@ -120,7 +113,7 @@ fun BoostRoot() {
         }
         // Avertit dès que la molette du volume ou des basses entre dans la zone forte.
         val audioState by EqEngine.state.collectAsStateWithLifecycle()
-        LaunchedEffect(audioState.enabled, audioState.loudness, audioState.bass) {
+        LaunchedEffect(audioState.enabled, audioState.limiter, audioState.loudness, audioState.bass) {
             HearingMonitor.onBoostChanged(context)
         }
         Box(
@@ -166,7 +159,7 @@ fun BoostRoot() {
                     val current = page
                     if (current == null) {
                         Column(Modifier.fillMaxSize()) {
-                            Header(onPremium = { page = Page.PREMIUM })
+                            Header(onEdition = { page = Page.EDITION })
                             Tabs(tab) { tab = it }
                             Box(Modifier.weight(1f).padding(top = 14.dp)) {
                                 when (tab) {
@@ -178,11 +171,10 @@ fun BoostRoot() {
                         }
                     } else {
                         BackHandler { close() }
-                        ModulePage(current, onBack = close, onPremium = { page = Page.PREMIUM })
+                        ModulePage(current, onBack = close, onUnlock = { page = Page.EDITION })
                     }
                 }
-                // Jamais de publicité sur la protection auditive ni sur la page Premium.
-                if (!intro && page != Page.HEARING && page != Page.PREMIUM) AdBanner()
+                if (!intro && page != Page.HEARING && page != Page.EDITION) EditionBanner()
             }
             if (!intro) WarningPopup(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing))
             AnimatedVisibility(
@@ -200,7 +192,7 @@ fun BoostRoot() {
 }
 
 @Composable
-private fun Header(onPremium: () -> Unit) = CapFontScale(1f) {
+private fun Header(onEdition: () -> Unit) = CapFontScale(1f) {
     val narrow = isNarrow()
     val stateFlow = EqEngine.state.collectAsStateWithLifecycle()
     val enabled by remember { derivedStateOf { stateFlow.value.enabled } }
@@ -236,15 +228,7 @@ private fun Header(onPremium: () -> Unit) = CapFontScale(1f) {
                 fontStyle = FontStyle.Italic
             )
         )
-        if (!BuildConfig.FREE_ACCESS) {
-            val owned by Premium.owned.collectAsStateWithLifecycle()
-            IconButton(onClick = onPremium) {
-                Icon(
-                    Icons.Filled.WorkspacePremium, contentDescription = tr(K.PREMIUM),
-                    tint = if (owned) Lime else TextHi
-                )
-            }
-        }
+        EditionHeaderIcon(onEdition)
         // Drapeau : choix de la langue
         Box {
             val current = I18n.resolve(settings.lang)

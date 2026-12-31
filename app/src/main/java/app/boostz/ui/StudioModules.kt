@@ -45,10 +45,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.boostz.K
-import app.boostz.audio.BASS_MAX_DB
 import app.boostz.audio.BassMode
 import app.boostz.audio.DeviceKind
 import app.boostz.audio.Devices
+import app.boostz.audio.Dsp
 import app.boostz.audio.DynamicsMode
 import app.boostz.audio.EqEngine
 import app.boostz.audio.MAX_BASS_HZ
@@ -57,30 +57,30 @@ import app.boostz.audio.Profile
 import app.boostz.audio.SMART_PROFILES
 import app.boostz.audio.Spatial
 import app.boostz.audio.SpatialMode
-import app.boostz.money.Premium
+import app.boostz.edition.Edition
 import app.boostz.tr
 import kotlin.math.roundToInt
 
 @Composable
-fun ModulePage(page: Page, onBack: () -> Unit, onPremium: () -> Unit) {
+fun ModulePage(page: Page, onBack: () -> Unit, onUnlock: () -> Unit) {
     when (page) {
         Page.HEARING -> HearingScreen(onBack)
-        Page.PREMIUM -> PremiumScreen(onBack)
+        Page.EDITION -> EditionPage(onBack)
         Page.COMPAT -> CompatScreen(onBack)
         Page.SPECTRUM -> PageScaffold(tr(K.M_SPEC), onBack) { AnalysisPermission { SpectrumView() } }
-        Page.EQ_STUDIO -> PageScaffold(tr(K.M_EQ), onBack) { EqStudioModule(onPremium) }
-        Page.SMART -> Gated(K.M_SMART, K.M_SMART_D, onBack, onPremium) { SmartModule() }
-        Page.SURROUND -> Gated(K.M_SURROUND, K.M_SURROUND_D, onBack, onPremium) { SurroundModule() }
-        Page.BASS -> Gated(K.M_BASS, K.M_BASS_D, onBack, onPremium) { BassModule() }
-        Page.DYNAMICS -> Gated(K.M_DYN, K.M_DYN_D, onBack, onPremium) { DynamicsModule() }
-        Page.HEADPHONES -> Gated(K.M_HEAD, K.M_HEAD_D, onBack, onPremium) { HeadphonesModule() }
-        Page.AI -> Gated(K.AI_TITLE, K.AI_D, onBack, onPremium) { AiModule() }
+        Page.EQ_STUDIO -> PageScaffold(tr(K.M_EQ), onBack) { EqStudioModule(onUnlock) }
+        Page.SMART -> Gated(K.M_SMART, K.M_SMART_D, onBack, onUnlock) { SmartModule() }
+        Page.SURROUND -> Gated(K.M_SURROUND, K.M_SURROUND_D, onBack, onUnlock) { SurroundModule() }
+        Page.BASS -> Gated(K.M_BASS, K.M_BASS_D, onBack, onUnlock) { BassModule() }
+        Page.DYNAMICS -> Gated(K.M_DYN, K.M_DYN_D, onBack, onUnlock) { DynamicsModule() }
+        Page.HEADPHONES -> Gated(K.M_HEAD, K.M_HEAD_D, onBack, onUnlock) { HeadphonesModule() }
+        Page.AI -> Gated(K.AI_TITLE, K.AI_D, onBack, onUnlock) { AiModule() }
     }
 }
 
 @Composable
-private fun Gated(title: K, detail: K, onBack: () -> Unit, onPremium: () -> Unit, content: @Composable () -> Unit) {
-    PageScaffold(tr(title), onBack) { PremiumGate(tr(detail), onPremium, content) }
+private fun Gated(title: K, detail: K, onBack: () -> Unit, onUnlock: () -> Unit, content: @Composable () -> Unit) {
+    PageScaffold(tr(title), onBack) { EditionGate(tr(detail), onUnlock, content) }
 }
 
 // ------------------------------------------------------------ Smart Sound
@@ -227,7 +227,7 @@ private fun BassModule() {
                 value = s.bass / 1000f,
                 icon = Icons.Filled.GraphicEq,
                 title = tr(K.INTENSITY),
-                valueText = signedDb(s.bass / 1000f * BASS_MAX_DB),
+                valueText = signedDb(Dsp.bassDb(s.bass)),
                 active = s.enabled,
                 modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(0.68f)
             ) {
@@ -346,11 +346,11 @@ private fun ProfileAction(icon: ImageVector, label: String, onClick: () -> Unit)
 // ------------------------------------------------------------ Custom EQ Studio
 
 @Composable
-private fun EqStudioModule(onPremium: () -> Unit) {
+private fun EqStudioModule(onUnlock: () -> Unit) {
     val context = LocalContext.current
     val s by EqEngine.state.collectAsStateWithLifecycle()
     val profiles by EqEngine.profiles.collectAsStateWithLifecycle()
-    val entitled by Premium.entitled.collectAsStateWithLifecycle()
+    val entitled by Edition.entitled.collectAsStateWithLifecycle()
     val ensureOn = rememberEnsureOn()
     var name by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<Profile?>(null) }
@@ -359,7 +359,7 @@ private fun EqStudioModule(onPremium: () -> Unit) {
     GlassCard(corner = 30, pad = 14) { EqSliders(s) { i, v -> ensureOn(); EqEngine.setBand(i, v) } }
 
     GlassCard {
-        // Gratuit : un profil (que l'on peut remplacer). Premium : illimité.
+        // Édition commerciale sans Premium : un seul profil, que l'on peut remplacer.
         val canSave = entitled || profiles.isEmpty() || profiles.any { it.name == name.trim() }
         BoostField(name, tr(K.NAME)) { name = it.take(30) }
         Spacer(Modifier.height(10.dp))
@@ -368,17 +368,14 @@ private fun EqStudioModule(onPremium: () -> Unit) {
                 EqEngine.saveProfile(name)
                 name = ""
             } else {
-                onPremium()
+                onUnlock()
             }
         }
         Spacer(Modifier.height(8.dp))
         BoostButton(tr(K.IMPORT), primary = false) {
-            if (entitled || profiles.isEmpty()) importing = true else onPremium()
+            if (entitled || profiles.isEmpty()) importing = true else onUnlock()
         }
-        if (!entitled) {
-            Spacer(Modifier.height(8.dp))
-            Note(tr(K.FREE_ONE))
-        }
+        EditionProfileNote()
     }
 
     GlassCard {

@@ -4,6 +4,7 @@ import app.boostz.ai.SoundGoal
 import app.boostz.ai.SoundType
 import app.boostz.ai.Taste
 import app.boostz.audio.BassMode
+import app.boostz.audio.Dsp
 import app.boostz.audio.DynamicsMode
 import app.boostz.audio.EqState
 import app.boostz.audio.SMART_PROFILES
@@ -44,9 +45,9 @@ class ModelsTest {
         val old = """{"enabled":true,"bands":[1.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,3.0],"bass":500,
             "loud":40,"eqOn":true,"wide":true,"clar":false,"custom":[],"rev":2,"bal":0.25,"lim":true,"preset":"Rock"}"""
         val s = eqStateFromJson(JSONObject(old))
-        // 500 valait +7,5 dB sur l'ancienne échelle : 250 sur la nouvelle.
-        assertEquals(250, s.bass)
-        assertEquals(40, s.loudness)
+        // Les décibels sont conservés : basses 500 = +7,5 dB, volume 40 = +12 dB.
+        assertEquals(7.5f, Dsp.bassDb(s.bass), 0.03f)
+        assertEquals(12f, Dsp.loudnessDb(s.loudness), 0.03f)
         assertEquals("Rock", s.presetName)
         assertEquals(BassMode.ORIGINAL, s.bassMode)
         assertNull(s.smartId)
@@ -54,7 +55,7 @@ class ModelsTest {
 
     @Test fun profilImporteMalveillantBorne() {
         val s = eqStateFromJson(
-            JSONObject("""{"v":3,"bands":[999.0],"bass":99999,"rotsec":-9,"smode":"XXX","loud":5000,"bal":9.0,"virt":-4,"bcut":90000.0,"dyn":"XXX","rev":77}""")
+            JSONObject("""{"v":5,"bands":[999.0],"bass":99999,"rotsec":-9,"smode":"XXX","loud":5000,"bal":9.0,"virt":-4,"bcut":90000.0,"dyn":"XXX","rev":77}""")
         )
         assertEquals(12f, s.bands[0], 0f)
         assertEquals(1000, s.bass)
@@ -66,6 +67,18 @@ class ModelsTest {
         assertEquals(160f, s.bassCutoff, 0f)
         assertEquals(DynamicsMode.OFF, s.dynamics)
         assertEquals(6, s.reverb)
+    }
+
+    @Test fun reglagesDeLaVersion23Conserves() {
+        val s = eqStateFromJson(JSONObject("""{"v":3,"bass":1000,"loud":100}"""))
+        assertEquals("+30 dB restent +30 dB", 30f, Dsp.bassDb(s.bass), 0.03f)
+        assertEquals("+30 dB restent +30 dB", 30f, Dsp.loudnessDb(s.loudness), 0.03f)
+        assertEquals(s, eqStateFromJson(JSONObject(s.toJson().toString())))
+        // La 2.4.0 montait à +50 dB : mêmes décibels, plafonnés à +30.
+        val v4 = eqStateFromJson(JSONObject("""{"v":4,"bass":200,"loud":90,"lim":true}"""))
+        assertEquals(10f, Dsp.bassDb(v4.bass), 0.03f)
+        assertEquals(30f, Dsp.loudnessDb(v4.loudness), 0.03f)
+        assertTrue("choix enregistré conservé", v4.limiter)
     }
 
     @Test fun goutsIllisiblesIgnores() {

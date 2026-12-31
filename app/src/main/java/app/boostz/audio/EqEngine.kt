@@ -18,7 +18,7 @@ import app.boostz.ai.SoundGoal
 import app.boostz.ai.SoundType
 import app.boostz.ai.Taste
 import app.boostz.hearing.BoostWarning
-import app.boostz.money.Premium
+import app.boostz.edition.Edition
 import app.boostz.service.EqService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -113,7 +113,7 @@ object EqEngine {
         virtualizerDeclared = runCatching {
             AudioEffect.queryEffects()?.any { it.type == AudioEffect.EFFECT_TYPE_VIRTUALIZER } == true
         }.getOrDefault(false)
-        Premium.init(appContext)
+        Edition.init(appContext)
         Devices.start(appContext) { onDeviceChanged(it) }
         savedState = _state.value
         savedSettings = _settings.value
@@ -129,7 +129,7 @@ object EqEngine {
                 persist()
             }
         }
-        scope.launch { Premium.entitled.collectLatest { requestApply() } }
+        scope.launch { Edition.entitled.collectLatest { requestApply() } }
         requestApply()
     }
 
@@ -249,7 +249,7 @@ object EqEngine {
     // ------------------------------------------------------------ périphériques
 
     private fun onDeviceChanged(device: OutputDevice) {
-        if (_settings.value.deviceAutoApply && Premium.entitled.value) {
+        if (_settings.value.deviceAutoApply && Edition.entitled.value) {
             _deviceProfiles.value.firstOrNull { it.key == device.key }
                 ?.let { applyDeviceProfile(it, automatic = true) }
         }
@@ -350,10 +350,11 @@ object EqEngine {
     fun setLoudness(v: Int) = change { it.copy(loudness = v.coerceIn(0, 100)) }
 
     /** Bouton « Baisser » de l'avertissement : revient sous les paliers d'alerte. */
-    fun softenBoost() {
-        val volume = (BoostWarning.VOLUME_HIGH_DB / LOUDNESS_MAX_DB * 100f).toInt()
-        val bass = (BoostWarning.BASS_HIGH_DB / BASS_MAX_DB * 1000f).toInt()
-        change { it.copy(loudness = minOf(it.loudness, volume), bass = minOf(it.bass, bass)) }
+    fun softenBoost() = change {
+        it.copy(
+            loudness = minOf(it.loudness, BoostWarning.calmLoudness(it.limiter)),
+            bass = minOf(it.bass, BoostWarning.calmBass(it.limiter))
+        )
     }
 
     fun setVirtualizer(v: Int) = manual { it.copy(virtualizer = v.coerceIn(0, 1000), smartId = null) }
@@ -446,7 +447,7 @@ object EqEngine {
         var i = 2
         while (_profiles.value.any { it.name == name }) name = "$base ${i++}"
         val state = eqStateFromJson(o.getJSONObject("state"))
-            .copy(enabled = false, presetName = null, limiter = true)
+            .copy(enabled = false, presetName = null)
         _profiles.update { it + Profile(name, state) }
         store.saveProfiles(_profiles.value)
     }.isSuccess
@@ -457,7 +458,7 @@ object EqEngine {
         val settings = _settings.value
         val raw = _state.value
         val before = _bypass.value && raw.enabled
-        val s = if (before) Dsp.NEUTRAL else Dsp.entitled(raw, Premium.entitled.value)
+        val s = if (before) Dsp.NEUTRAL else Dsp.entitled(raw, Edition.entitled.value)
         synchronized(lock) {
             if (!s.enabled) {
                 releaseAll()

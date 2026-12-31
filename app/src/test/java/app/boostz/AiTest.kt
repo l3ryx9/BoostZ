@@ -13,6 +13,7 @@ import app.boostz.ai.Tone
 import app.boostz.ai.ToneVerdict
 import app.boostz.ai.YamNet
 import app.boostz.audio.BAND_EDGES
+import app.boostz.audio.Dsp
 import app.boostz.audio.DynamicsMode
 import app.boostz.audio.EqState
 import org.junit.Assert.assertArrayEquals
@@ -131,7 +132,7 @@ class AiTest {
         val s = EqState(enabled = true, loudness = 27, balance = 0.2f)
         val voice = AiTuner.tune(only(SoundType.VOICE), SoundGoal.MUSIC, s, true)
         val electro = AiTuner.tune(only(SoundType.ELECTRONIC), SoundGoal.MUSIC, s, true)
-        assertTrue(electro.bass > voice.bass + 100)
+        assertTrue(Dsp.bassDb(electro.bass) > Dsp.bassDb(voice.bass) + 3f)
         assertTrue(voice.bands[6] > voice.bands[0])
         assertEquals(DynamicsMode.MEDIUM, voice.dynamics)
     }
@@ -143,7 +144,7 @@ class AiTest {
             assertEquals(27, r.loudness)
             assertEquals(0.2f, r.balance, 0f)
             assertTrue(r.limiter && r.enabled)
-            assertTrue(r.bands.all { it in -12f..12f } && r.bass in 0..AiTuner.MAX_AI_BASS)
+            assertTrue(r.bands.all { it in -12f..12f } && Dsp.bassDb(r.bass) in 0f..AiTuner.MAX_AI_BASS_DB)
             if (!h) assertEquals(0, r.virtualizer)
         }
     }
@@ -152,7 +153,7 @@ class AiTest {
         val voice = AiTuner.tune(only(SoundType.VOICE), SoundGoal.BASS, EqState(), false)
         val rock = AiTuner.tune(only(SoundType.ROCK), SoundGoal.BASS, EqState(), false)
         assertEquals(0, voice.bass)
-        assertTrue(rock.bass > 200)
+        assertTrue(Dsp.bassDb(rock.bass) > 6f)
     }
 
     @Test fun pasDeRetoucheInaudible() {

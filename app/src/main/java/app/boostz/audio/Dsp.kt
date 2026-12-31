@@ -1,6 +1,7 @@
 package app.boostz.audio
 
 import kotlin.math.ln
+import kotlin.math.roundToInt
 
 /**
  * Calculs audio purs (aucune dépendance Android) : testés par les tests unitaires.
@@ -63,9 +64,12 @@ object Dsp {
         )
     }
 
-    fun loudnessDb(percent: Int): Float = percent.coerceIn(0, 100) / 100f * LOUDNESS_MAX_DB
+    fun loudnessDb(percent: Int): Float = percent.coerceIn(0, 100) * LOUDNESS_MAX_DB / 100f
 
-    fun bassDb(bass: Int): Float = bass.coerceIn(0, 1000) / 1000f * BASS_MAX_DB
+    fun bassDb(bass: Int): Float = bass.coerceIn(0, 1000) * BASS_MAX_DB / 1000f
+
+    /** L'inverse de [bassDb] : position de la molette pour un nombre de décibels. */
+    fun bassFromDb(db: Float): Int = (db / BASS_MAX_DB * 1000f).roundToInt().coerceIn(0, 1000)
 
     /** Équilibre -1..1 : on atténue le côté opposé jusqu'à -20 dB, comme l'original. */
     fun channelGainDb(balance: Float, left: Boolean): Float {
@@ -198,7 +202,7 @@ object Dsp {
         return 0f
     }
 
-    /** Ce que la version gratuite applique réellement : les modules Premium sont neutralisés. */
+    /** Ce qui est réellement appliqué quand les modules avancés sont verrouillés (édition commerciale). */
     fun entitled(s: EqState, premium: Boolean): EqState =
         if (premium) s else s.copy(
             virtualizer = 0,

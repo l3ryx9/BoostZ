@@ -70,26 +70,47 @@ class SpatialTest {
 
     @Test fun avertitUneFoisParPalier() {
         val w = BoostWarning()
-        assertNull(w.update(10f, 0f))
-        assertNull("+15 dB pile n'avertit pas", w.update(15f, 0f))
-        assertEquals(Level.HIGH, w.update(16f, 0f))
-        assertNull(w.update(18f, 0f))
-        assertEquals(Level.VERY_HIGH, w.update(25f, 0f))
-        assertNull(w.update(30f, 0f))
+        assertNull(w.update(10f, 0f, true))
+        assertNull("+15 dB pile n'avertit pas", w.update(15f, 0f, true))
+        assertEquals(Level.HIGH, w.update(16f, 0f, true))
+        assertNull(w.update(18f, 0f, true))
+        assertEquals(Level.VERY_HIGH, w.update(25f, 0f, true))
+        assertNull(w.update(30f, 0f, true))
+    }
+
+    @Test fun avertitPlusTotSansLimiteur() {
+        assertEquals(Level.NONE, BoostWarning.level(10f, 15f, false))
+        assertEquals(Level.HIGH, BoostWarning.level(11f, 0f, false))
+        assertEquals(Level.VERY_HIGH, BoostWarning.level(19f, 0f, false))
+        assertEquals(Level.HIGH, BoostWarning.level(0f, 16f, false))
+        // Couper le limiteur sans toucher aux molettes suffit à avertir.
+        val w = BoostWarning()
+        assertNull(w.update(12f, 0f, true))
+        assertEquals(Level.HIGH, w.update(12f, 0f, false))
     }
 
     @Test fun pasDeRepetitionAutourDuSeuil() {
         val w = BoostWarning()
-        w.update(16f, 0f)
-        assertNull(w.update(14f, 0f))
-        assertNull("encore trop près du seuil", w.update(16f, 0f))
-        w.update(8f, 0f)
-        assertEquals("redescendu nettement : on avertit de nouveau", Level.HIGH, w.update(16f, 0f))
+        w.update(16f, 0f, true)
+        assertNull(w.update(14f, 0f, true))
+        assertNull("encore trop près du seuil", w.update(16f, 0f, true))
+        w.update(8f, 0f, true)
+        assertEquals("redescendu nettement : on avertit de nouveau", Level.HIGH, w.update(16f, 0f, true))
+    }
+
+    @Test fun baisserRevientSousLesPaliers() {
+        for (limiter in listOf(true, false)) {
+            val volume = Dsp.loudnessDb(BoostWarning.calmLoudness(limiter))
+            val bass = Dsp.bassDb(BoostWarning.calmBass(limiter))
+            assertEquals(Level.NONE, BoostWarning.level(volume, bass, limiter))
+            assertEquals(if (limiter) 15f else 10f, volume, 0.3f)
+            assertEquals(if (limiter) 20f else 15f, bass, 0.3f)
+        }
     }
 
     @Test fun avertitAussiPourLesBasses() {
         val w = BoostWarning()
-        assertEquals(Level.HIGH, w.update(0f, 21f))
-        assertEquals(Level.VERY_HIGH, w.update(0f, 30f))
+        assertEquals(Level.HIGH, w.update(0f, 21f, true))
+        assertEquals(Level.VERY_HIGH, w.update(0f, 30f, true))
     }
 }

@@ -12,7 +12,7 @@ import app.boostz.ai.AiSound
 import app.boostz.audio.Analyzer
 import app.boostz.audio.Devices
 import app.boostz.audio.EqEngine
-import app.boostz.money.Premium
+import app.boostz.edition.Edition
 
 /** Ce que ce téléphone sait faire, et un diagnostic à partager en cas de problème. */
 object Compat {
@@ -54,7 +54,7 @@ object Compat {
             appendLine("AI: phase=${AiSound.state.value.phase} time=${AiSound.lastMs} ms")
             appendLine("Battery restricted=${batteryRestricted(context)}")
             appendLine("Volume=${s.loudness} Bass=${s.bass} 3D=${s.spatialMode}/${s.virtualizer} rotation=${s.rotation}")
-            if (!BuildConfig.FREE_ACCESS) appendLine("Google Play price=${Premium.price.value ?: "unavailable"}")
+            Edition.diagnostic()?.let { appendLine(it) }
             append("Effects: ${declaredEffects().joinToString()}")
         }
     }

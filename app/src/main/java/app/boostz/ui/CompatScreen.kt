@@ -16,11 +16,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.boostz.BuildConfig
 import app.boostz.K
 import app.boostz.audio.EqEngine
 import app.boostz.compat.Compat
-import app.boostz.money.Premium
 import app.boostz.tr
 
 /** Ce que ce téléphone prend réellement en charge, réglage de batterie et diagnostic. */
@@ -29,7 +27,6 @@ fun CompatScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val status by EqEngine.status.collectAsStateWithLifecycle()
     val state by EqEngine.state.collectAsStateWithLifecycle()
-    val price by Premium.price.collectAsStateWithLifecycle()
     var restricted by remember { mutableStateOf(Compat.batteryRestricted(context)) }
     LifecycleResumeEffect(Unit) {
         restricted = Compat.batteryRestricted(context)
@@ -43,10 +40,7 @@ fun CompatScreen(onBack: () -> Unit) {
             InfoRow(tr(K.CO_DEVICE), "${Build.MANUFACTURER} ${Build.MODEL}")
             Spacer(Modifier.height(8.dp))
             InfoRow("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            if (!BuildConfig.FREE_ACCESS) {
-                Spacer(Modifier.height(8.dp))
-                InfoRow("Google Play", if (price != null) "OK" else tr(K.ST_INACTIVE), if (price != null) Lime else TextLo)
-            }
+            EditionStatusRow()
         }
         EngineCard()
         GlassCard(highlighted = restricted) {
