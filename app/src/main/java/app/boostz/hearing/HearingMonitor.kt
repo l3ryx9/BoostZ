@@ -16,12 +16,12 @@ import app.boostz.K
 import app.boostz.MainActivity
 import app.boostz.R
 import app.boostz.audio.Analyzer
-import app.boostz.audio.BASS_MAX_DB
 import app.boostz.audio.Devices
 import app.boostz.audio.Dsp
 import app.boostz.audio.EqEngine
 import app.boostz.compat.Notifs
 import app.boostz.get
+import app.boostz.service.EqService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,8 +40,13 @@ data class HearingStatus(
     val breakDue: Boolean = false
 )
 
+enum class WarningKind { BOOST, LISTENING, BREAK }
+
+@Immutable
+data class Warning(val kind: WarningKind, val severe: Boolean)
+
 /**
- * Protection auditive (gratuite). Fonctionne aussi en Bluetooth, sans autorisation :
+ * Protection auditive. Fonctionne aussi en Bluetooth, sans autorisation :
  * volume système + boost + durée d'écoute. Si l'analyseur tourne (écran ouvert), le niveau
  * numérique du signal est affiché et peut relever l'indice. Rien ici n'est une mesure en dB SPL.
  */
@@ -54,7 +59,8 @@ object HearingMonitor {
     private var lastLevelAlert = 0L
     private var breaksAlerted = 0
 
-    private const val CHANNEL = "hearing"
+    // Nouveau canal : l'importance d'un canal existant ne peut plus être changée par l'application.
+    private const val CHANNEL = "hearing_alert"
     private const val NOTIF_LEVEL = 43
     private const val NOTIF_BREAK = 44
     private const val HIGH_DELAY_MS = 10_000L
@@ -75,8 +81,9 @@ object HearingMonitor {
         val frame = Analyzer.frame.value
         val signal = frame?.rmsDbfs?.takeIf { it > -90f }
         // Boost appliqué par le moteur, seulement s'il est attaché.
+        // Les basses sont retenues par leur protection : elles comptent pour 6 dB au plus.
         val boost = if (state.enabled && EqEngine.status.value.attached) {
-            Dsp.loudnessDb(state.loudness, settings.highBoost) + state.bass / 1000f * BASS_MAX_DB * 0.25f
+            Dsp.loudnessDb(state.loudness) + minOf(Dsp.bassDb(state.bass) * 0.2f, 6f)
         } else 0f
 
         val index = if (playing) Exposure.index(signal, volumeDb, boost) else 0
@@ -96,17 +103,80 @@ object HearingMonitor {
             (lastLevelAlert == 0L || now - lastLevelAlert >= ALERT_EVERY_MS)
         ) {
             lastLevelAlert = now
-            val title = if (level == Exposure.Level.VERY_HIGH) K.HEAR_VERY_HIGH else K.HEAR_HIGH
-            notify(app, NOTIF_LEVEL, I18n.get(title), I18n.get(K.HEAR_LOWER))
+            warn(app, Warning(WarningKind.LISTENING, level == Exposure.Level.VERY_HIGH))
         }
         if (breakDue) {
             val count = minutes / settings.breakMinutes
             if (count > breaksAlerted) {
                 breaksAlerted = count
-                notify(app, NOTIF_BREAK, I18n.get(K.HEAR_BREAK_TITLE), I18n.get(K.HEAR_BREAK_TEXT))
+                warn(app, Warning(WarningKind.BREAK, false))
             }
         } else if (minutes == 0) {
             breaksAlerted = 0
+        }
+    }
+
+    // ------------------------------------------------------------ avertissements
+
+    private val _warning = MutableStateFlow<Warning?>(null)
+
+    /** Avertissement affiché en haut de l'application, ou null. */
+    val warning: StateFlow<Warning?> = _warning.asStateFlow()
+
+    /** Vrai quand BoostZ est à l'écran : l'avertissement s'ouvre dans l'application. */
+    @Volatile
+    var appVisible = false
+
+    private val boostWarning = BoostWarning()
+
+    /** À appeler à chaque changement du volume ou des basses. */
+    fun onBoostChanged(context: Context) {
+        val s = EqEngine.state.value
+        val volume = if (s.enabled) Dsp.loudnessDb(s.loudness) else 0f
+        val bass = if (s.enabled) Dsp.bassDb(s.bass) else 0f
+        val level = boostWarning.update(volume, bass)
+        if (!EqEngine.settings.value.hearingAlerts) return
+        if (level != null) {
+            warn(context.applicationContext, Warning(WarningKind.BOOST, level == BoostWarning.Level.VERY_HIGH))
+        } else if (_warning.value?.kind == WarningKind.BOOST &&
+            BoostWarning.level(volume, bass) == BoostWarning.Level.NONE
+        ) {
+            _warning.value = null // redescendu : l'avertissement n'a plus lieu d'être
+        }
+    }
+
+    fun dismissWarning() {
+        _warning.value = null
+    }
+
+    /** Bouton « Baisser » : agit sur ce qui a déclenché l'avertissement. */
+    fun lower(context: Context, kind: WarningKind? = _warning.value?.kind) {
+        when (kind) {
+            WarningKind.BOOST -> EqEngine.softenBoost()
+            WarningKind.LISTENING -> lowerVolume(context)
+            else -> Unit
+        }
+        _warning.value = null
+        runCatching { NotificationManagerCompat.from(context).cancel(NOTIF_LEVEL) }
+    }
+
+    fun titleKey(w: Warning): K = when (w.kind) {
+        WarningKind.BOOST -> if (w.severe) K.W_BOOST_VERY else K.W_BOOST_HIGH
+        WarningKind.LISTENING -> if (w.severe) K.HEAR_VERY_HIGH else K.HEAR_HIGH
+        WarningKind.BREAK -> K.HEAR_BREAK_TITLE
+    }
+
+    fun textKey(w: Warning): K = when (w.kind) {
+        WarningKind.BOOST -> if (w.severe) K.W_BOOST_VERY_TEXT else K.W_BOOST_HIGH_TEXT
+        WarningKind.LISTENING -> K.HEAR_LOWER
+        WarningKind.BREAK -> K.HEAR_BREAK_TEXT
+    }
+
+    private fun warn(app: Context, w: Warning) {
+        if (appVisible) {
+            _warning.value = w
+        } else {
+            notify(app, w)
         }
     }
 
@@ -132,24 +202,37 @@ object HearingMonitor {
         tick(context)
     }
 
-    private fun notify(context: Context, id: Int, title: String, text: String) {
+    private fun notify(context: Context, w: Warning) {
+        val title = I18n.get(titleKey(w))
+        val text = I18n.get(textKey(w))
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        Notifs.channel(context, CHANNEL, I18n.get(K.HEAR_TITLE), NotificationManagerCompat.IMPORTANCE_DEFAULT)
+        Notifs.channel(context, CHANNEL, I18n.get(K.HEAR_TITLE), NotificationManagerCompat.IMPORTANCE_HIGH)
         val open = PendingIntent.getActivity(
             context, 2, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val n = NotificationCompat.Builder(context, CHANNEL)
+        val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_eq)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH) // s'ouvre en haut de l'écran
             .setContentIntent(open)
-            .build()
+        if (w.kind != WarningKind.BREAK) {
+            val lower = PendingIntent.getService(
+                context, 3 + w.kind.ordinal,
+                Intent(context, EqService::class.java)
+                    .setAction(EqService.ACTION_LOWER)
+                    .putExtra(EqService.EXTRA_KIND, w.kind.name),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(0, I18n.get(K.W_LOWER), lower)
+        }
         // Sans l'autorisation de notification, l'alerte reste visible dans l'application.
         if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-            runCatching { manager.notify(id, n) }
+            val id = if (w.kind == WarningKind.BREAK) NOTIF_BREAK else NOTIF_LEVEL
+            runCatching { manager.notify(id, builder.build()) }
         }
     }
 }

@@ -5,8 +5,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -20,6 +22,7 @@ import app.boostz.audio.EqEngine
 import app.boostz.compat.Notifs
 import app.boostz.get
 import app.boostz.hearing.HearingMonitor
+import app.boostz.hearing.WarningKind
 import app.boostz.money.Premium
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,8 +32,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Garde le processus (et donc les effets audio) en vie tant que le moteur est allumé. */
 class EqService : Service() {
@@ -54,6 +59,28 @@ class EqService : Service() {
             }.distinctUntilChanged().collectLatest { on ->
                 if (on) AiSound.autoLoop(applicationContext)
             }
+        }
+        // Rotation 3D : un petit pas toutes les 100 ms, seulement si l'option est active et du son joue.
+        scope.launch {
+            val audio = getSystemService(AudioManager::class.java)
+            EqEngine.state.map { it.enabled && it.rotation }.distinctUntilChanged().collectLatest { on ->
+                var last = SystemClock.elapsedRealtime()
+                while (on) {
+                    delay(ROTATION_STEP_MS)
+                    val now = SystemClock.elapsedRealtime()
+                    if (audio?.isMusicActive == true) {
+                        withContext(Dispatchers.Default) { EqEngine.spin(now - last) }
+                    } else {
+                        delay(1_000)
+                    }
+                    last = now
+                }
+            }
+        }
+        // Avertissement « trop fort », même si le réglage change sans que BoostZ soit à l'écran.
+        scope.launch {
+            EqEngine.state.map { Triple(it.enabled, it.loudness, it.bass) }.distinctUntilChanged()
+                .collect { HearingMonitor.onBoostChanged(applicationContext) }
         }
         // Toutes les 5 s : protection auditive (sans capture audio) et contrôle du moteur.
         EqEngine.init(applicationContext)
@@ -82,6 +109,16 @@ class EqService : Service() {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_LOWER) {
+            val kind = WarningKind.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_KIND) }
+            HearingMonitor.lower(this, kind)
+            // Moteur arrêté : le service n'avait été réveillé que pour ce bouton.
+            if (!EqEngine.state.value.enabled) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
 
         val ok = runCatching { goForeground() }.isSuccess
@@ -131,7 +168,10 @@ class EqService : Service() {
         var running = false
 
         const val ACTION_STOP = "app.boostz.action.STOP"
+        const val ACTION_LOWER = "app.boostz.action.LOWER"
+        const val EXTRA_KIND = "kind"
         private const val CHANNEL_ID = "eq_engine"
         private const val NOTIFICATION_ID = 42
+        private const val ROTATION_STEP_MS = 100L
     }
 }

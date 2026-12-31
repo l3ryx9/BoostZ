@@ -1,6 +1,6 @@
 """Essai automatique de BoostZ sur un émulateur ou un téléphone branché en adb.
 
-Usage : smoke_test.py normal.apk premium_test.apk dossier_captures
+Usage : smoke_test.py commercial.apk libre.apk dossier_captures
 Parcourt les écrans, prend des captures, change de format d'écran, puis touche au hasard.
 Échoue si l'application plante ou se bloque.
 """
@@ -103,15 +103,15 @@ def launch(apk):
     return True
 
 
-def main(normal, preview):
+def main(commercial, free):
     global OUT
     os.makedirs(OUT, exist_ok=True)
     adb("logcat", "-c")
     sh("settings put global window_animation_scale 1")
     problems = []
 
-    # 1. Version normale : publicités, achats, consentement.
-    if not launch(normal):
+    # 1. Version commerciale : publicités, achats, consentement.
+    if not launch(commercial):
         problems.append("installation impossible")
     else:
         shot("1_accueil")
@@ -126,14 +126,14 @@ def main(normal, preview):
         sh("input keyevent 4")
         wait(3)
 
-    # 2. Version de test : tous les modules Premium.
+    # 2. Version ouverte : tous les modules.
     report = ""
-    if not problems and launch(preview):
+    if not problems and launch(free):
         tap("Equalizer")
         tap("Rock", scroll=4)
         tap("Studio")
         for title, name in (("BoostZ AI Sound", "5_ia"), ("Hearing protection", "6_audition"),
-                            ("Spectrum Analyzer", "7_spectre"), ("Bass Engine Pro", "8_basses"),
+                            ("Spectrum Analyzer", "7_spectre"), ("3D Virtual Surround", "8_son3d"),
                             ("Headphone Optimizer", "9_casques"), ("Compatibility", "10_diagnostic")):
             if tap(title, scroll=8):
                 wait(2)

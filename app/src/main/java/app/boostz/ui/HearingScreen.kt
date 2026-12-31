@@ -162,30 +162,3 @@ fun InfoRow(label: String, value: String, valueColor: Color = Lime) {
         Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = valueColor)
     }
 }
-
-/** Avertissement compact de l'écran principal, visible seulement si le niveau est élevé. */
-@Composable
-fun HearingBanner(onOpen: () -> Unit) {
-    val context = LocalContext.current
-    val status by HearingMonitor.status.collectAsStateWithLifecycle()
-    val device by Devices.current.collectAsStateWithLifecycle()
-    val settings by EqEngine.settings.collectAsStateWithLifecycle()
-    if (!settings.hearingAlerts || !device.isHeadphones || status.level == Exposure.Level.NORMAL) return
-    GlassCard(highlighted = true, pad = 14, onClick = onOpen) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Filled.Hearing, contentDescription = null,
-                tint = levelColor(status.level), modifier = Modifier.size(24.dp)
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                tr(levelKey(status.level)), fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                color = levelColor(status.level)
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Note(tr(K.HEAR_LOWER), TextHi)
-        Spacer(Modifier.height(10.dp))
-        BoostButton(tr(K.HEAR_LOWER_BTN), primary = false) { HearingMonitor.lowerVolume(context) }
-    }
-}

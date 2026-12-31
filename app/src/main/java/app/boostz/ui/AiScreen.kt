@@ -1,12 +1,12 @@
 package app.boostz.ui
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.GraphicEq
@@ -14,10 +14,11 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,6 +38,8 @@ import app.boostz.ai.AiSound
 import app.boostz.ai.AiState
 import app.boostz.ai.SoundGoal
 import app.boostz.ai.SoundType
+import app.boostz.ai.Taste
+import app.boostz.ai.ToneVerdict
 import app.boostz.audio.EqEngine
 import app.boostz.tr
 import kotlinx.coroutines.launch
@@ -44,11 +48,18 @@ import kotlin.math.roundToInt
 private fun typeKey(t: SoundType): K = when (t) {
     SoundType.VOICE -> K.TY_VOICE
     SoundType.SINGING -> K.TY_SINGING
+    SoundType.CLASSICAL -> K.P_CLASSICAL
+    SoundType.JAZZ -> K.TY_JAZZ
     SoundType.ACOUSTIC -> K.TY_ACOUSTIC
     SoundType.ROCK -> K.P_ROCK
-    SoundType.URBAN -> K.TY_URBAN
-    SoundType.ELECTRONIC -> K.P_ELECTRONIC
+    SoundType.METAL -> K.TY_METAL
     SoundType.POP -> K.P_POP
+    SoundType.HIPHOP -> K.P_HIPHOP
+    SoundType.RNB -> K.TY_RNB
+    SoundType.REGGAE -> K.TY_REGGAE
+    SoundType.LATIN -> K.TY_LATIN
+    SoundType.ELECTRONIC -> K.P_ELECTRONIC
+    SoundType.AMBIENT -> K.TY_AMBIENT
     SoundType.MUSIC -> K.TY_MUSIC
     SoundType.ACTION -> K.TY_ACTION
 }
@@ -56,13 +67,21 @@ private fun typeKey(t: SoundType): K = when (t) {
 private fun typeIcon(t: SoundType): ImageVector = when (t) {
     SoundType.VOICE -> Icons.Filled.RecordVoiceOver
     SoundType.SINGING -> Icons.Filled.Mic
-    SoundType.ACOUSTIC -> Icons.Filled.LibraryMusic
-    SoundType.ROCK -> Icons.Filled.Album
-    SoundType.URBAN -> Icons.Filled.Speaker
+    SoundType.CLASSICAL, SoundType.JAZZ, SoundType.ACOUSTIC -> Icons.Filled.LibraryMusic
+    SoundType.ROCK, SoundType.METAL -> Icons.Filled.Album
+    SoundType.HIPHOP, SoundType.RNB, SoundType.REGGAE -> Icons.Filled.Speaker
     SoundType.ELECTRONIC -> Icons.Filled.GraphicEq
-    SoundType.POP -> Icons.Filled.Headphones
-    SoundType.MUSIC -> Icons.Filled.MusicNote
+    SoundType.POP, SoundType.LATIN -> Icons.Filled.Headphones
+    SoundType.AMBIENT, SoundType.MUSIC -> Icons.Filled.MusicNote
     SoundType.ACTION -> Icons.Filled.Bolt
+}
+
+private fun verdictKey(v: ToneVerdict): K = when (v) {
+    ToneVerdict.GOOD -> K.TN_GOOD
+    ToneVerdict.DARK -> K.TN_DARK
+    ToneVerdict.BRIGHT -> K.TN_BRIGHT
+    ToneVerdict.BOOMY -> K.TN_BOOMY
+    ToneVerdict.THIN -> K.TN_THIN
 }
 
 private fun goalKey(g: SoundGoal): K = when (g) {
@@ -119,6 +138,7 @@ fun AiModule() {
                     LevelBar(share, if (i == 0) Lime else Aqua)
                     Spacer(Modifier.height(6.dp))
                 }
+                ai.verdict?.let { Note(tr(verdictKey(it)), if (it == ToneVerdict.GOOD) Lime else Aqua) }
             }
             if (!settings.aiAuto) {
                 Spacer(Modifier.height(12.dp))
@@ -129,6 +149,10 @@ fun AiModule() {
                 }
             }
         }
+        ai.content?.main?.takeIf { ai.phase == AiPhase.HEARD }?.let { type ->
+            TasteCard(type, settings.aiTaste[type] ?: Taste())
+        }
+        if (ai.phase == AiPhase.HEARD) CompareCard()
         GlassCard {
             CardTitle(tr(K.AI_GOAL))
             Spacer(Modifier.height(10.dp))
@@ -138,25 +162,41 @@ fun AiModule() {
     }
 }
 
-/** Rappel sur l'écran principal : ce que l'IA automatique reconnaît en ce moment. */
+/** Goûts retenus pour la famille reconnue : trois réglages de -4 à +4. */
 @Composable
-fun AiCard(modifier: Modifier, onOpen: () -> Unit) {
-    val ai by AiSound.state.collectAsStateWithLifecycle()
-    GlassCard(modifier = modifier, pad = 14, onClick = onOpen) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Psychology, contentDescription = null, tint = Lime, modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(tr(K.AI_TITLE), fontSize = 12.sp, color = TextLo)
-                Text(phaseText(ai), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextHi)
-            }
+private fun TasteCard(type: SoundType, taste: Taste) {
+    GlassCard {
+        CardTitle(tr(K.TASTE) + " · " + tr(typeKey(type)))
+        Spacer(Modifier.height(4.dp))
+        Note(tr(K.TASTE_D))
+        Spacer(Modifier.height(8.dp))
+        TasteRow(tr(K.TONE_BASS), taste.bass) { AiSound.setTaste(type, taste.copy(bass = it)) }
+        TasteRow(tr(K.TASTE_VOICE), taste.voice) { AiSound.setTaste(type, taste.copy(voice = it)) }
+        TasteRow(tr(K.TONE_TREBLE), taste.treble) { AiSound.setTaste(type, taste.copy(treble = it)) }
+    }
+}
+
+@Composable
+private fun TasteRow(label: String, value: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = TextHi)
+        IconButton(onClick = { onChange(value - 1) }, enabled = value > -Taste.MAX) {
+            Icon(Icons.Filled.Remove, contentDescription = "$label -", tint = TextHi)
+        }
+        Text(
+            if (value > 0) "+$value" else "$value", Modifier.width(34.dp),
+            fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+            color = if (value == 0) TextLo else Lime
+        )
+        IconButton(onClick = { onChange(value + 1) }, enabled = value < Taste.MAX) {
+            Icon(Icons.Filled.Add, contentDescription = "$label +", tint = TextHi)
         }
     }
 }
 
 /** Avant / Après : fait entendre tout de suite la différence. Revient seul sur « Après ». */
 @Composable
-fun CompareCard(modifier: Modifier) {
+fun CompareCard(modifier: Modifier = Modifier) {
     val before by EqEngine.bypass.collectAsStateWithLifecycle()
     GlassCard(modifier = modifier, pad = 12) {
         ChoiceGrid(listOf(true to tr(K.BEFORE), false to tr(K.AFTER)), before) { EqEngine.setBypass(it) }

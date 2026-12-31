@@ -2,6 +2,8 @@ package app.boostz.audio
 
 import androidx.compose.runtime.Immutable
 import app.boostz.ai.SoundGoal
+import app.boostz.ai.SoundType
+import app.boostz.ai.Taste
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,8 +19,8 @@ val CLARITY_CURVE = listOf(0f, 0f, 0f, -1.5f, -1f, 0f, 2.5f, 4f, 3.5f, 2f)
 /** Stéréo large : écart de timbre entre gauche et droite au-dessus de 500 Hz (le grave reste centré). */
 const val WIDE_DB = 5f
 
-/** Bass booster : 0..1000 => 0..15 dB sous 80 Hz (pré-égaliseur, comme l'original). */
-const val BASS_MAX_DB = 15f
+/** Bass booster : 0..1000 => 0..30 dB sous 80 Hz (pré-égaliseur). */
+const val BASS_MAX_DB = 30f
 const val BASS_FREQ_HZ = 80f
 const val MIN_BASS_HZ = 50f
 const val MAX_BASS_HZ = 160f
@@ -56,7 +58,10 @@ data class EqState(
     val balance: Float = 0f,    // -1 (gauche) .. +1 (droite)
     val limiter: Boolean = true,
     val presetName: String? = null,     // null = Personnalisé
-    val virtualizer: Int = 0,           // 0..1000 (spatialisation 3D)
+    val virtualizer: Int = 0,           // 0..1000 (intensité du son 3D)
+    val spatialMode: SpatialMode = SpatialMode.MUSIC,
+    val rotation: Boolean = false,      // rotation « 8D » autour de la tête
+    val rotationSec: Int = 12,          // durée d'un tour
     val bassMode: BassMode = BassMode.ORIGINAL,
     val bassCutoff: Float = BASS_FREQ_HZ,
     val bassTone: Float = 0f,           // -6..+6 dB
@@ -72,14 +77,14 @@ data class Settings(
     val startOnBoot: Boolean = true,
     val lang: String = "en",    // anglais par défaut
     val introSeen: Boolean = false,
-    val highBoost: Boolean = false,         // autorise +30 dB au lieu de +15 dB
     val sessionMode: SessionMode = SessionMode.AUTO,
     val hearingAlerts: Boolean = true,
     val hearingThreshold: Int = 65,         // indice d'écoute 40..90
     val breakMinutes: Int = 60,             // 0 = pas de rappel
     val deviceAutoApply: Boolean = true,
     val aiAuto: Boolean = false,
-    val aiGoal: SoundGoal = SoundGoal.MUSIC
+    val aiGoal: SoundGoal = SoundGoal.MUSIC,
+    val aiTaste: Map<SoundType, Taste> = emptyMap()
 )
 
 @Immutable
@@ -119,8 +124,12 @@ val PRESETS = listOf(
 
 // ---------------------------------------------------------------- JSON
 
+/** 3 : la molette des basses va jusqu'à +30 dB (avant : +15 dB). */
+private const val STATE_VERSION = 3
+
 fun EqState.toJson(): JSONObject {
     val o = JSONObject()
+    o.put("v", STATE_VERSION)
     o.put("enabled", enabled)
     val arr = JSONArray()
     bands.forEach { arr.put(it.toDouble()) }
@@ -138,6 +147,9 @@ fun EqState.toJson(): JSONObject {
     o.put("lim", limiter)
     o.put("preset", presetName ?: "")
     o.put("virt", virtualizer)
+    o.put("smode", spatialMode.name)
+    o.put("rot", rotation)
+    o.put("rotsec", rotationSec)
     o.put("bmode", bassMode.name)
     o.put("bcut", bassCutoff.toDouble())
     o.put("btone", bassTone.toDouble())
@@ -162,7 +174,8 @@ fun eqStateFromJson(o: JSONObject): EqState {
     return EqState(
         enabled = o.optBoolean("enabled", false),
         bands = bands,
-        bass = o.optInt("bass", 0).coerceIn(0, 1000),
+        // Anciennes sauvegardes : même nombre de décibels sur la nouvelle échelle.
+        bass = (o.optInt("bass", 0) / (if (o.optInt("v", 2) < 3) 2 else 1)).coerceIn(0, 1000),
         loudness = o.optInt("loud", 0).coerceIn(0, 100),
         eqOn = o.optBoolean("eqOn", true),
         wide = o.optBoolean("wide", false),
@@ -173,6 +186,9 @@ fun eqStateFromJson(o: JSONObject): EqState {
         limiter = o.optBoolean("lim", true),
         presetName = if (preset.isEmpty()) null else preset,
         virtualizer = o.optInt("virt", 0).coerceIn(0, 1000),
+        spatialMode = enumOr(o.optString("smode", ""), SpatialMode.MUSIC),
+        rotation = o.optBoolean("rot", false),
+        rotationSec = o.optInt("rotsec", 12).coerceIn(Spatial.MIN_TURN_S, Spatial.MAX_TURN_S),
         bassMode = enumOr(o.optString("bmode", ""), BassMode.ORIGINAL),
         bassCutoff = o.optDouble("bcut", BASS_FREQ_HZ.toDouble()).toFloat().coerceIn(MIN_BASS_HZ, MAX_BASS_HZ),
         bassTone = o.optDouble("btone", 0.0).toFloat().coerceIn(-MAX_TONE_DB, MAX_TONE_DB),
@@ -189,7 +205,6 @@ fun Settings.toJson(): JSONObject {
     o.put("boot", startOnBoot)
     o.put("lang", lang)
     o.put("intro", introSeen)
-    o.put("hiboost", highBoost)
     o.put("session", sessionMode.name)
     o.put("alerts", hearingAlerts)
     o.put("thr", hearingThreshold)
@@ -197,6 +212,7 @@ fun Settings.toJson(): JSONObject {
     o.put("devauto", deviceAutoApply)
     o.put("ai", aiAuto)
     o.put("aigoal", aiGoal.name)
+    o.put("taste", Taste.encode(aiTaste))
     return o
 }
 
@@ -204,14 +220,14 @@ fun settingsFromJson(o: JSONObject): Settings = Settings(
     startOnBoot = o.optBoolean("boot", true),
     lang = o.optString("lang", "en"),
     introSeen = o.optBoolean("intro", false),
-    highBoost = o.optBoolean("hiboost", false),
     sessionMode = enumOr(o.optString("session", ""), SessionMode.AUTO),
     hearingAlerts = o.optBoolean("alerts", true),
     hearingThreshold = o.optInt("thr", 65).coerceIn(40, 90),
     breakMinutes = o.optInt("break", 60).coerceIn(0, 240),
     deviceAutoApply = o.optBoolean("devauto", true),
     aiAuto = o.optBoolean("ai", false),
-    aiGoal = enumOr(o.optString("aigoal", ""), SoundGoal.MUSIC)
+    aiGoal = enumOr(o.optString("aigoal", ""), SoundGoal.MUSIC),
+    aiTaste = Taste.decode(o.optString("taste", ""))
 )
 
 private inline fun <reified T : Enum<T>> enumOr(name: String, default: T): T =

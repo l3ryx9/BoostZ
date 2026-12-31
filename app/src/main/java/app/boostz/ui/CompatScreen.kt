@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.boostz.BuildConfig
 import app.boostz.K
 import app.boostz.audio.EqEngine
 import app.boostz.compat.Compat
@@ -42,8 +43,10 @@ fun CompatScreen(onBack: () -> Unit) {
             InfoRow(tr(K.CO_DEVICE), "${Build.MANUFACTURER} ${Build.MODEL}")
             Spacer(Modifier.height(8.dp))
             InfoRow("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            Spacer(Modifier.height(8.dp))
-            InfoRow("Google Play", if (price != null) "OK" else tr(K.ST_INACTIVE), if (price != null) Lime else TextLo)
+            if (!BuildConfig.FREE_ACCESS) {
+                Spacer(Modifier.height(8.dp))
+                InfoRow("Google Play", if (price != null) "OK" else tr(K.ST_INACTIVE), if (price != null) Lime else TextLo)
+            }
         }
         EngineCard()
         GlassCard(highlighted = restricted) {

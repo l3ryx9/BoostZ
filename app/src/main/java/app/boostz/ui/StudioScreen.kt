@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.boostz.BuildConfig
 import app.boostz.K
 import app.boostz.audio.EqEngine
 import app.boostz.audio.SessionMode
@@ -77,7 +78,8 @@ fun StudioScreen(open: (Page) -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).contentWidth().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (!owned) {
+        NowPlayingCard()
+        if (!owned && !BuildConfig.FREE_ACCESS) {
             GlassCard(highlighted = true, pad = 14, onClick = { open(Page.PREMIUM) }) {
                 ModuleRow(Icons.Filled.WorkspacePremium, tr(K.PREMIUM), tr(K.PR_SUB), locked = false)
             }

@@ -39,10 +39,10 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p apk
-          gradle testReleaseUnitTest lintRelease assembleRelease --no-daemon 2>&1 | tee build.log
-          cp app/build/outputs/apk/release/app-release.apk apk/normal.apk
-          gradle assembleRelease -PBOOSTZ_PREMIUM_PREVIEW=true --no-daemon 2>&1 | tee -a build.log
-          cp app/build/outputs/apk/release/app-release.apk apk/premium_test.apk
+          gradle testReleaseUnitTest lintRelease assembleRelease -PBOOSTZ_FREE_ACCESS=false --no-daemon 2>&1 | tee build.log
+          cp app/build/outputs/apk/release/app-release.apk apk/commercial.apk
+          gradle assembleRelease -PBOOSTZ_FREE_ACCESS=true --no-daemon 2>&1 | tee -a build.log
+          cp app/build/outputs/apk/release/app-release.apk apk/libre.apk
 
       - name: Résumé des erreurs
         if: failure()
@@ -58,7 +58,7 @@ jobs:
       - name: Pages mémoire de 16 Ko
         shell: bash
         run: |
-          python3 tools/check_16kb.py apk/normal.apk > page16.txt || echo "::warning::Bibliothèque native non compatible 16 Ko (voir le résumé)"
+          python3 tools/check_16kb.py apk/libre.apk > page16.txt || echo "::warning::Bibliothèque native non compatible 16 Ko (voir le résumé)"
           { echo "### Pages mémoire de 16 Ko"; echo '```'; cat page16.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -100,7 +100,7 @@ jobs:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
           arch: x86_64
-          script: python3 tools/smoke_test.py apk/normal.apk apk/premium_test.apk captures
+          script: python3 tools/smoke_test.py apk/commercial.apk apk/libre.apk captures
 
       - uses: actions/upload-artifact@v4
         if: always()

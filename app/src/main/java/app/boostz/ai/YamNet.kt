@@ -33,6 +33,8 @@ class YamNet(bytes: ByteArray) {
     private val denseWeights: ByteArray
     private val sigmoid: FloatArray
 
+    private val fft = Fft(FFT)
+
     private class Quant(val inZero: Int, val outZero: Int, val factor: Double)
 
     private class Conv(
@@ -98,7 +100,7 @@ class YamNet(bytes: ByteArray) {
         for (f in 0 until FRAMES) {
             re.fill(0f); im.fill(0f)
             for (i in 0 until WINDOW) re[i] = wave[f * HOP + i] * window[i]
-            Fft.run(re, im)
+            fft.run(re, im)
             for (k in mag.indices) mag[k] = sqrt(re[k] * re[k] + im[k] * im[k])
             for (m in 0 until MEL) {
                 var e = melBias
@@ -232,16 +234,15 @@ class YamNet(bytes: ByteArray) {
     }
 }
 
-/** Transformée de Fourier rapide sur place (512 points). */
-private object Fft {
-    private const val N = 512
-    private val cosT = FloatArray(N / 2) { cos(2 * PI * it / N).toFloat() }
-    private val sinT = FloatArray(N / 2) { sin(2 * PI * it / N).toFloat() }
+/** Transformée de Fourier rapide sur place ([n] puissance de deux). */
+internal class Fft(private val n: Int) {
+    private val cosT = FloatArray(n / 2) { cos(2 * PI * it / n).toFloat() }
+    private val sinT = FloatArray(n / 2) { sin(2 * PI * it / n).toFloat() }
 
     fun run(re: FloatArray, im: FloatArray) {
         var j = 0
-        for (i in 1 until N) {
-            var bit = N shr 1
+        for (i in 1 until n) {
+            var bit = n shr 1
             while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
             j = j xor bit
             if (i < j) {
@@ -250,10 +251,10 @@ private object Fft {
             }
         }
         var len = 2
-        while (len <= N) {
+        while (len <= n) {
             val half = len / 2
-            val step = N / len
-            for (start in 0 until N step len) for (k in 0 until half) {
+            val step = n / len
+            for (start in 0 until n step len) for (k in 0 until half) {
                 val c = cosT[k * step]; val s = -sinT[k * step]
                 val a = start + k; val b = a + half
                 val r = re[b] * c - im[b] * s

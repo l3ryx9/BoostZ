@@ -1,12 +1,15 @@
 package app.boostz
 
 import app.boostz.ai.SoundGoal
+import app.boostz.ai.SoundType
+import app.boostz.ai.Taste
 import app.boostz.audio.BassMode
 import app.boostz.audio.DynamicsMode
 import app.boostz.audio.EqState
 import app.boostz.audio.SMART_PROFILES
 import app.boostz.audio.SessionMode
 import app.boostz.audio.Settings
+import app.boostz.audio.SpatialMode
 import app.boostz.audio.eqStateFromJson
 import app.boostz.audio.settingsFromJson
 import app.boostz.audio.toJson
@@ -22,16 +25,17 @@ class ModelsTest {
             enabled = true, bands = List(10) { it - 5f }, bass = 420, loudness = 33, wide = true, reverb = 3,
             balance = -0.5f, limiter = false, virtualizer = 610, bassMode = BassMode.PUNCH, bassCutoff = 110f,
             bassTone = 2.5f, trebleTone = -3f, dynamics = DynamicsMode.NIGHT, normalizer = true,
-            cleanBoost = false, smartId = "edm"
+            cleanBoost = false, smartId = "edm", spatialMode = SpatialMode.CONCERT, rotation = true, rotationSec = 20
         )
         assertEquals(s, eqStateFromJson(JSONObject(s.toJson().toString())))
     }
 
     @Test fun reglagesConserves() {
         val s = Settings(
-            startOnBoot = false, lang = "de", introSeen = true, highBoost = true,
+            startOnBoot = false, lang = "de", introSeen = true,
             sessionMode = SessionMode.PLAYERS, hearingAlerts = false, hearingThreshold = 80,
-            breakMinutes = 30, deviceAutoApply = false, aiAuto = true, aiGoal = SoundGoal.DIALOG
+            breakMinutes = 30, deviceAutoApply = false, aiAuto = true, aiGoal = SoundGoal.DIALOG,
+            aiTaste = mapOf(SoundType.ROCK to Taste(2, -1, 3), SoundType.VOICE to Taste(-4, 4, 0))
         )
         assertEquals(s, settingsFromJson(JSONObject(s.toJson().toString())))
     }
@@ -40,7 +44,8 @@ class ModelsTest {
         val old = """{"enabled":true,"bands":[1.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,3.0],"bass":500,
             "loud":40,"eqOn":true,"wide":true,"clar":false,"custom":[],"rev":2,"bal":0.25,"lim":true,"preset":"Rock"}"""
         val s = eqStateFromJson(JSONObject(old))
-        assertEquals(500, s.bass)
+        // 500 valait +7,5 dB sur l'ancienne échelle : 250 sur la nouvelle.
+        assertEquals(250, s.bass)
         assertEquals(40, s.loudness)
         assertEquals("Rock", s.presetName)
         assertEquals(BassMode.ORIGINAL, s.bassMode)
@@ -49,16 +54,23 @@ class ModelsTest {
 
     @Test fun profilImporteMalveillantBorne() {
         val s = eqStateFromJson(
-            JSONObject("""{"bands":[999.0],"bass":99999,"loud":5000,"bal":9.0,"virt":-4,"bcut":90000.0,"dyn":"XXX","rev":77}""")
+            JSONObject("""{"v":3,"bands":[999.0],"bass":99999,"rotsec":-9,"smode":"XXX","loud":5000,"bal":9.0,"virt":-4,"bcut":90000.0,"dyn":"XXX","rev":77}""")
         )
         assertEquals(12f, s.bands[0], 0f)
         assertEquals(1000, s.bass)
+        assertEquals(6, s.rotationSec)
+        assertEquals(SpatialMode.MUSIC, s.spatialMode)
         assertEquals(100, s.loudness)
         assertEquals(1f, s.balance, 0f)
         assertEquals(0, s.virtualizer)
         assertEquals(160f, s.bassCutoff, 0f)
         assertEquals(DynamicsMode.OFF, s.dynamics)
         assertEquals(6, s.reverb)
+    }
+
+    @Test fun goutsIllisiblesIgnores() {
+        assertEquals(emptyMap<SoundType, Taste>(), Taste.decode("XXX:1,2,3;ROCK:1;;"))
+        assertEquals(Taste(4, 0, -4), Taste.decode("POP:99,x,-99")[SoundType.POP])
     }
 
     @Test fun smartSoundNeToucheNiVolumeNiEquilibre() {

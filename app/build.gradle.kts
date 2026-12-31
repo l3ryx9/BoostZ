@@ -16,8 +16,8 @@ android {
         applicationId = "app.boostz"
         minSdk = 23 // Android 6 : minimum exigé par AdMob
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.2.0"
+        versionCode = 5
+        versionName = "2.3.0"
 
         manifestPlaceholders["admobAppId"] =
             prop("ADMOB_APP_ID", "ca-app-pub-3940256099942544~3347511713")
@@ -29,8 +29,8 @@ android {
             "\"${prop("ADMOB_REWARDED_ID", "ca-app-pub-3940256099942544/5224354917")}\"")
         // Clé de licence RSA de la Play Console (facultative) : vérifie la signature des achats.
         buildConfigField("String", "PLAY_LICENSE_KEY", "\"${prop("PLAY_LICENSE_KEY", "")}\"")
-        // APK de test seulement : débloque le Premium sans achat (affiché à l'écran).
-        buildConfigField("boolean", "PREMIUM_PREVIEW", prop("BOOSTZ_PREMIUM_PREVIEW", "false"))
+        // true : tout est ouvert, sans Premium ni publicité. false : version commerciale.
+        buildConfigField("boolean", "FREE_ACCESS", prop("BOOSTZ_FREE_ACCESS", "true"))
     }
 
     // Clé de signature fournie par le workflow GitHub Actions (variables d'environnement).

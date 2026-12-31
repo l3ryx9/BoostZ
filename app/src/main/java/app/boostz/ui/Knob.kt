@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +48,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -284,7 +288,13 @@ fun BigKnob(
                 }
         )
 
-        CapFontScale {
+        // Icône et textes grandissent ou rétrécissent avec la molette (dessinée pour 258 dp).
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+          val d = LocalDensity.current
+          val zoom = (maxWidth.value / 258f).coerceIn(0.45f, 1.6f)
+          CompositionLocalProvider(
+            LocalDensity provides Density(d.density * zoom, minOf(d.fontScale, 1.15f))
+          ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
                 Text(
@@ -297,6 +307,7 @@ fun BigKnob(
                 )
                 Text(valueText, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Lime)
             }
+          }
         }
     }
 }

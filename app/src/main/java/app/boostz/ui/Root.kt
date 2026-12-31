@@ -72,6 +72,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import app.boostz.BuildConfig
 import app.boostz.K
 import app.boostz.Lang
 import app.boostz.I18n
@@ -106,11 +107,21 @@ fun BoostRoot() {
         val owner = LocalLifecycleOwner.current
         LaunchedEffect(owner) {
             owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) {
-                    HearingMonitor.tick(context)
-                    delay(1_500)
+                HearingMonitor.appVisible = true
+                try {
+                    while (true) {
+                        HearingMonitor.tick(context)
+                        delay(1_500)
+                    }
+                } finally {
+                    HearingMonitor.appVisible = false
                 }
             }
+        }
+        // Avertit dès que la molette du volume ou des basses entre dans la zone forte.
+        val audioState by EqEngine.state.collectAsStateWithLifecycle()
+        LaunchedEffect(audioState.enabled, audioState.loudness, audioState.bass) {
+            HearingMonitor.onBoostChanged(context)
         }
         Box(
             Modifier
@@ -159,7 +170,7 @@ fun BoostRoot() {
                             Tabs(tab) { tab = it }
                             Box(Modifier.weight(1f).padding(top = 14.dp)) {
                                 when (tab) {
-                                    0 -> MainScreen(onHearing = { page = Page.HEARING }, onAi = { page = Page.AI })
+                                    0 -> MainScreen()
                                     1 -> EqualizerScreen()
                                     else -> StudioScreen { page = it }
                                 }
@@ -173,6 +184,7 @@ fun BoostRoot() {
                 // Jamais de publicité sur la protection auditive ni sur la page Premium.
                 if (!intro && page != Page.HEARING && page != Page.PREMIUM) AdBanner()
             }
+            if (!intro) WarningPopup(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing))
             AnimatedVisibility(
                 visible = intro,
                 enter = EnterTransition.None,
@@ -224,12 +236,14 @@ private fun Header(onPremium: () -> Unit) = CapFontScale(1f) {
                 fontStyle = FontStyle.Italic
             )
         )
-        val owned by Premium.owned.collectAsStateWithLifecycle()
-        IconButton(onClick = onPremium) {
-            Icon(
-                Icons.Filled.WorkspacePremium, contentDescription = tr(K.PREMIUM),
-                tint = if (owned) Lime else TextHi
-            )
+        if (!BuildConfig.FREE_ACCESS) {
+            val owned by Premium.owned.collectAsStateWithLifecycle()
+            IconButton(onClick = onPremium) {
+                Icon(
+                    Icons.Filled.WorkspacePremium, contentDescription = tr(K.PREMIUM),
+                    tint = if (owned) Lime else TextHi
+                )
+            }
         }
         // Drapeau : choix de la langue
         Box {

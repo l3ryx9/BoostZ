@@ -22,7 +22,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.boostz.BuildConfig
 import app.boostz.K
 import app.boostz.money.Ads
 import app.boostz.money.BillingMessage
@@ -67,7 +66,6 @@ fun PremiumScreen(onBack: () -> Unit) {
             BillingNotice()
         }
         if (!owned) RewardCard()
-        if (BuildConfig.PREMIUM_PREVIEW) GlassCard { Note(tr(K.PR_PREVIEW), Warn) }
         if (privacy) {
             BoostButton(tr(K.PRIVACY), primary = false) {
                 context.findActivity()?.let { Ads.showPrivacyOptions(it) }
@@ -98,7 +96,6 @@ private fun RewardCard() {
     val entitled by Premium.entitled.collectAsStateWithLifecycle()
     val ready by Ads.rewardedReady.collectAsStateWithLifecycle()
     when {
-        BuildConfig.PREMIUM_PREVIEW -> return
         entitled -> GlassCard { Note(tr(K.PR_TEMP), Lime) }
         ready -> BoostButton(tr(K.PR_REWARD), primary = false) {
             context.findActivity()?.let { Ads.showRewarded(it) }

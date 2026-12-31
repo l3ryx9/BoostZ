@@ -15,6 +15,9 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import app.boostz.ai.AiTuner
 import app.boostz.ai.SoundGoal
+import app.boostz.ai.SoundType
+import app.boostz.ai.Taste
+import app.boostz.hearing.BoostWarning
 import app.boostz.money.Premium
 import app.boostz.service.EqService
 import kotlinx.coroutines.CoroutineScope
@@ -270,7 +273,7 @@ object EqEngine {
     }
 
     private fun deviceState(p: DeviceProfile, cur: EqState, automatic: Boolean): EqState {
-        val wanted = Dsp.loudnessPercent(p.state.loudness, _settings.value.highBoost)
+        val wanted = p.state.loudness
         return p.state.copy(
             enabled = cur.enabled,
             loudness = if (automatic) minOf(wanted, cur.loudness) else wanted
@@ -344,10 +347,21 @@ object EqEngine {
     }
 
     fun setBass(v: Int) = manual { it.copy(bass = v.coerceIn(0, 1000)) }
-    fun setLoudness(v: Int) = change {
-        it.copy(loudness = Dsp.loudnessPercent(v, _settings.value.highBoost))
+    fun setLoudness(v: Int) = change { it.copy(loudness = v.coerceIn(0, 100)) }
+
+    /** Bouton « Baisser » de l'avertissement : revient sous les paliers d'alerte. */
+    fun softenBoost() {
+        val volume = (BoostWarning.VOLUME_HIGH_DB / LOUDNESS_MAX_DB * 100f).toInt()
+        val bass = (BoostWarning.BASS_HIGH_DB / BASS_MAX_DB * 1000f).toInt()
+        change { it.copy(loudness = minOf(it.loudness, volume), bass = minOf(it.bass, bass)) }
     }
+
     fun setVirtualizer(v: Int) = manual { it.copy(virtualizer = v.coerceIn(0, 1000), smartId = null) }
+    fun setSpatialMode(m: SpatialMode) = manual { it.copy(spatialMode = m, smartId = null) }
+    fun setRotation(on: Boolean) = change { it.copy(rotation = on) }
+    fun setRotationSec(v: Int) = change {
+        it.copy(rotationSec = v.coerceIn(Spatial.MIN_TURN_S, Spatial.MAX_TURN_S))
+    }
     fun setBassMode(m: BassMode) = manual { it.copy(bassMode = m, smartId = null) }
     fun setBassCutoff(hz: Float) = change { it.copy(bassCutoff = hz.coerceIn(MIN_BASS_HZ, MAX_BASS_HZ)) }
     fun setBassTone(db: Float) = change { it.copy(bassTone = db.coerceIn(-MAX_TONE_DB, MAX_TONE_DB)) }
@@ -370,12 +384,6 @@ object EqEngine {
 
     fun setStartOnBoot(on: Boolean) = settingsChange { it.copy(startOnBoot = on) }
 
-    fun setHighBoost(on: Boolean) {
-        settingsChange { it.copy(highBoost = on) }
-        if (!on) change { it.copy(loudness = Dsp.loudnessPercent(it.loudness, false)) }
-        requestApply()
-    }
-
     fun setSessionMode(m: SessionMode) {
         settingsChange { it.copy(sessionMode = m) }
         requestApply()
@@ -385,6 +393,7 @@ object EqEngine {
     fun setHearingThreshold(v: Int) = settingsChange { it.copy(hearingThreshold = v.coerceIn(40, 90)) }
     fun setBreakMinutes(v: Int) = settingsChange { it.copy(breakMinutes = v.coerceIn(0, 240)) }
     fun setAiAuto(on: Boolean) = settingsChange { it.copy(aiAuto = on) }
+    fun setAiTaste(type: SoundType, taste: Taste) = settingsChange { it.copy(aiTaste = it.aiTaste + (type to taste)) }
     fun setAiGoal(goal: SoundGoal) = settingsChange { it.copy(aiGoal = goal) }
     fun setDeviceAutoApply(on: Boolean) = settingsChange { it.copy(deviceAutoApply = on) }
 
@@ -406,8 +415,7 @@ object EqEngine {
     fun applyProfile(p: Profile) = manual { cur ->
         p.state.copy(
             enabled = cur.enabled,
-            presetName = null,
-            loudness = Dsp.loudnessPercent(p.state.loudness, _settings.value.highBoost)
+            presetName = null
         )
     }
 
@@ -467,16 +475,27 @@ object EqEngine {
                         iter.remove()
                     }
                 }
-                val loudDb = Dsp.loudnessDb(s.loudness, settings.highBoost)
+                val loudDb = Dsp.loudnessDb(s.loudness)
                 val headphones = Devices.current.value.isHeadphones
                 for (id in targets) {
                     val fx = fxMap.getOrPut(id) { GlobalFx(id) }
-                    fx.applyState(s, loudDb, headphones)
+                    fx.applyState(s, loudDb, headphones, phase)
                     if (fx.dpRefused) onDynamicsRefused(id)
                 }
             }
             publishStatus()
         }
+    }
+
+    @Volatile
+    private var phase = 0f
+
+    /** Fait tourner le son d'un petit pas ([elapsedMs] depuis le précédent). Appelé par le service. */
+    fun spin(elapsedMs: Long) {
+        val s = _state.value
+        if (!s.enabled || !s.rotation || _bypass.value) return
+        phase = (phase + elapsedMs / 1000f / s.rotationSec) % 1f
+        synchronized(lock) { fxMap.values.forEach { it.applyRotation(s, phase) } }
     }
 
     /**
@@ -542,7 +561,14 @@ object EqEngine {
         private var lastReverb = -1
         private var lastVirt: Pair<Int, Boolean>? = null
 
-        fun applyState(s: EqState, loudDb: Float, headphones: Boolean) {
+        fun applyRotation(s: EqState, phase: Float) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+            // Pas encore réglé une première fois : applyState s'en charge.
+            if (lastPost[0] == null) return
+            dp?.let { d -> runCatching { applyPostEq(d as DynamicsProcessing, s, Dsp.eqCurve(s), phase) } }
+        }
+
+        fun applyState(s: EqState, loudDb: Float, headphones: Boolean, phase: Float) {
             if (!created) {
                 created = true
                 create()
@@ -551,24 +577,26 @@ object EqEngine {
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 dp?.let { d ->
-                    dpRefused = runCatching { applyDp(d as DynamicsProcessing, s, bands, loudDb) }.isFailure
+                    dpRefused = runCatching { applyDp(d as DynamicsProcessing, s, bands, loudDb, phase) }.isFailure
                     if (!dpRefused) dpRefusals = 0
                 }
             }
             eq?.let { e ->
                 runCatching {
-                    if (lastEqBands != bands) {
-                        applyEqualizer(e, bands)
-                        lastEqBands = bands
+                    val target = Dsp.legacyBands(s)
+                    if (lastEqBands != target) {
+                        applyEqualizer(e, target)
+                        lastEqBands = target
                     }
                 }
             }
             bass?.let { b ->
                 runCatching {
-                    if (lastBassStrength != s.bass) {
-                        if (b.strengthSupported) b.setStrength(s.bass.toShort())
-                        b.setEnabled(s.bass > 0)
-                        lastBassStrength = s.bass
+                    val strength = Dsp.legacyBassStrength(s.bass)
+                    if (lastBassStrength != strength) {
+                        if (b.strengthSupported) b.setStrength(strength.toShort())
+                        b.setEnabled(strength > 0)
+                        lastBassStrength = strength
                     }
                 }
             }
@@ -593,15 +621,18 @@ object EqEngine {
             }
             virt?.let { v ->
                 runCatching {
-                    val key = s.virtualizer to headphones
+                    val strength = Spatial.virtualizer(s.spatialMode, s.virtualizer)
+                    val key = strength to headphones
                     if (lastVirt != key) {
-                        if (v.strengthSupported) v.setStrength(s.virtualizer.toShort())
-                        v.setEnabled(s.virtualizer > 0)
-                        if (s.virtualizer > 0) {
-                            v.forceVirtualizationMode(
-                                if (headphones) Virtualizer.VIRTUALIZATION_MODE_BINAURAL
-                                else Virtualizer.VIRTUALIZATION_MODE_AUTO
-                            )
+                        if (v.strengthSupported) v.setStrength(strength.toShort())
+                        v.setEnabled(strength > 0)
+                        if (strength > 0) {
+                            // Casque : rendu binaural. Haut-parleurs : rendu transaural. Sinon, au choix d'Android.
+                            val wanted = if (headphones) Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+                            else Virtualizer.VIRTUALIZATION_MODE_TRANSAURAL
+                            if (!v.forceVirtualizationMode(wanted)) {
+                                v.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO)
+                            }
                         }
                         lastVirt = key
                     }
@@ -651,19 +682,13 @@ object EqEngine {
             return d
         }
 
-        /** Stéréo large : décale légèrement le timbre gauche / droite au-dessus de 500 Hz. */
-        private fun widenDb(s: EqState, band: Int, channel: Int): Float {
-            if (!s.wide || band < 4) return 0f
-            val sign = if ((band % 2 == 0) == (channel == 0)) 1f else -1f
-            return sign * WIDE_DB
-        }
-
         @RequiresApi(Build.VERSION_CODES.P)
         private fun applyDp(
             d: DynamicsProcessing,
             s: EqState,
             bands: List<Float>,
-            loudDb: Float
+            loudDb: Float,
+            phase: Float
         ) {
             val input = Dsp.inputGainDb(s, loudDb)
             if (lastInput != input) {
@@ -682,8 +707,8 @@ object EqEngine {
                 lastPre = preTarget
             }
 
-            // Contrôle dynamique / normaliseur (valeurs neutres quand il est coupé).
-            val mbcTarget = Dsp.mbc(s.dynamics, s.normalizer)
+            // Contrôle dynamique, normaliseur et protection des basses (neutre quand tout est coupé).
+            val mbcTarget = Dsp.mbc(s, input)
             if (lastMbc != mbcTarget) {
                 val mbc = DynamicsProcessing.Mbc(true, true, Dsp.MBC_BANDS)
                 mbcTarget.forEachIndexed { i, b ->
@@ -701,9 +726,29 @@ object EqEngine {
                 lastMbc = mbcTarget
             }
 
+            applyPostEq(d, s, bands, phase)
+
+            // Équilibre et limiteur de chaque canal.
+            for (ch in 0..1) {
+                val p = Dsp.limiter(s, loudDb, ch == 0)
+                if (lastLimiter[ch] != p) {
+                    d.setLimiterByChannelIndex(
+                        ch,
+                        DynamicsProcessing.Limiter(
+                            true, true, 0, p.attackMs, p.releaseMs, p.ratio, p.thresholdDb, p.postGainDb
+                        )
+                    )
+                    lastLimiter[ch] = p
+                }
+            }
+        }
+
+        @RequiresApi(Build.VERSION_CODES.P)
+        private fun applyPostEq(d: DynamicsProcessing, s: EqState, bands: List<Float>, phase: Float) {
             // Post-égaliseur, canal par canal : première fois en entier, ensuite seules les bandes modifiées.
             for (ch in 0..1) {
-                val target = FloatArray(BAND_COUNT) { i -> bands[i] + widenDb(s, i, ch) }
+                val side = Dsp.channelOffsets(s, ch == 0, phase)
+                val target = FloatArray(BAND_COUNT) { i -> bands[i] + side[i] }
                 val prev = lastPost[ch]
                 if (prev == null) {
                     val post = DynamicsProcessing.Eq(true, true, BAND_COUNT)
@@ -724,20 +769,6 @@ object EqEngine {
                     }
                 }
                 lastPost[ch] = target
-            }
-
-            // Équilibre et limiteur de chaque canal.
-            for (ch in 0..1) {
-                val p = Dsp.limiter(s, loudDb, ch == 0)
-                if (lastLimiter[ch] != p) {
-                    d.setLimiterByChannelIndex(
-                        ch,
-                        DynamicsProcessing.Limiter(
-                            true, true, 0, p.attackMs, p.releaseMs, p.ratio, p.thresholdDb, p.postGainDb
-                        )
-                    )
-                    lastLimiter[ch] = p
-                }
             }
         }
 

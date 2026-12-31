@@ -1,5 +1,14 @@
 # Rapport des modifications
 
+## 2.2.0 vers 2.3.0
+- **Tout est ouvert** : plus de Premium, de cadenas ni de publicité. Le code d'achat est coupé, pas effacé (`BOOSTZ_FREE_ACCESS`).
+- **+30 dB sur les deux molettes**, sans réglage à activer. Nouvelle protection des basses et nouveau seuil de limiteur. Les réglages de basses déjà enregistrés gardent leur nombre de décibels.
+- **Accueil** : deux gros boutons, sans défilement, à la taille de l'écran. « En cours de lecture » passe dans Studio, Avant / Après dans Égaliseur, IA et Son 3D.
+- **Avertissement « trop fort »** : fenêtre dans l'application, notification prioritaire en arrière-plan, bouton « Baisser ».
+- **Son 3D** : 4 ambiances, rotation 8D, traitement par oreille même sans l'effet d'Android.
+- **IA** : 16 familles au lieu de 9, correction propre à chaque morceau, analyse relancée au changement de titre, goûts retenus par style.
+- 70 tests unitaires (53 auparavant).
+
 ## 2.1.0 vers 2.2.0 : compatibilité
 - Android 6 et 7 pris en charge (minimum précédent : Android 8), avec icônes adaptées.
 - Mise en page pour petits écrans, paysage, tablettes, pliables et texte agrandi.
@@ -28,7 +37,6 @@
 | Cible Android 15, refusée par Google Play pour une nouvelle application | Android 16 (API 36) |
 
 ### Changements de comportement
-- Boost limité à **+15 dB par défaut**. +30 dB : Égaliseur > Volume et saturation > Boost élevé.
 - « Boost propre » activé par défaut : moins fort sur une musique déjà forte, mais sans saturation.
 - Brancher un casque ayant un profil n'augmente jamais le boost de volume.
 

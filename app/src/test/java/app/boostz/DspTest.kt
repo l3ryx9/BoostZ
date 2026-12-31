@@ -11,10 +11,10 @@ import org.junit.Test
 
 class DspTest {
     @Test fun basseOriginaleIdentique() {
-        // Avant la v2 : une seule bande, +15 dB maximum sous 80 Hz, rien au-dessus.
+        // Comme à l'origine : tout sous 80 Hz, rien au-dessus. Le maximum passe à +30 dB.
         val b = Dsp.preBands(1000, BassMode.ORIGINAL, BASS_FREQ_HZ)
         assertEquals(80f, b[1].cutoffHz, 0f)
-        assertEquals(listOf(15f, 15f, 0f, 0f), b.map { it.gainDb })
+        assertEquals(listOf(30f, 30f, 0f, 0f), b.map { it.gainDb })
     }
 
     @Test fun bandesDeBasseCroissantesDansTousLesModes() {
@@ -29,10 +29,39 @@ class DspTest {
         assertEquals(4, BassMode.entries.map { Dsp.preBands(1000, it, 100f) }.toSet().size)
     }
 
-    @Test fun boostLimiteParDefaut() {
-        assertEquals(15f, Dsp.loudnessDb(100, false), 0.001f)
-        assertEquals(30f, Dsp.loudnessDb(100, true), 0.001f)
-        assertEquals(0f, Dsp.loudnessDb(-5, true), 0f)
+    @Test fun lesDeuxMolettesMontentA30() {
+        assertEquals(30f, Dsp.loudnessDb(100), 0.001f)
+        assertEquals(0f, Dsp.loudnessDb(-5), 0f)
+        assertEquals(30f, Dsp.bassDb(1000), 0.001f)
+        assertEquals(30f, Dsp.bassDb(5000), 0.001f)
+    }
+
+    @Test fun volumeQuiMonteJusquAuBout() {
+        // Le niveau de sortie possible (seuil du limiteur) ne redescend jamais au-delà de +15 dB.
+        val th = (50..100).map { Dsp.limiter(EqState(), Dsp.loudnessDb(it), true).thresholdDb }
+        assertEquals(th.sorted(), th)
+        assertEquals(-7f, th.first(), 0.001f)
+        assertEquals(-4f, th.last(), 0.001f)
+    }
+
+    @Test fun protectionDesBassesSuitLeVolume() {
+        val calm = Dsp.mbc(EqState(bass = 1000), 0f)
+        val loud = Dsp.mbc(EqState(bass = 1000), 20f)
+        assertEquals(-7f, calm[0].thresholdDb, 0.001f)
+        assertEquals(13f, loud[0].thresholdDb, 0.001f)
+        assertEquals(6f, calm[0].ratio, 0f)
+        // Les autres bandes ne sont pas touchées.
+        assertTrue(calm.drop(1).all { it.ratio == 1f })
+        // Sans basses ajoutées, rien n'est compressé.
+        assertTrue(Dsp.mbc(EqState(), 20f).all { it.ratio == 1f })
+    }
+
+    @Test fun repliAncienAndroid() {
+        assertEquals(0, Dsp.legacyBassStrength(0))
+        assertEquals(1000, Dsp.legacyBassStrength(500))
+        assertEquals(1000, Dsp.legacyBassStrength(1000))
+        assertTrue(Dsp.legacyBands(EqState(bass = 500)).all { it == 0f })
+        assertEquals(listOf(15f, 15f, 0f), Dsp.legacyBands(EqState(bass = 1000)).take(3))
     }
 
     @Test fun boostPropreAvantLeLimiteur() {
@@ -44,8 +73,8 @@ class DspTest {
 
     @Test fun limiteurTransparentSansBoost() {
         assertEquals(-2f, Dsp.limiter(EqState(), 0f, true).thresholdDb, 0.001f)
-        assertEquals(-8f, Dsp.limiter(EqState(bass = 1000), 0f, true).thresholdDb, 0.001f)
-        assertEquals(-5f, Dsp.limiter(EqState(), 3f, true).thresholdDb, 0.001f)
+        assertEquals(-5f, Dsp.limiter(EqState(bass = 1000), 0f, true).thresholdDb, 0.001f)
+        assertEquals(-4.5f, Dsp.limiter(EqState(), 3f, true).thresholdDb, 0.001f)
     }
 
     @Test fun avantNeModifieRien() {
@@ -53,7 +82,7 @@ class DspTest {
         assertTrue(n.enabled)
         assertTrue(Dsp.eqCurve(n).all { it == 0f })
         assertTrue(Dsp.preBands(n.bass, n.bassMode, n.bassCutoff).all { it.gainDb == 0f })
-        val l = Dsp.limiter(n, Dsp.loudnessDb(n.loudness, true), true)
+        val l = Dsp.limiter(n, Dsp.loudnessDb(n.loudness), true)
         assertEquals(1f, l.ratio, 0f)
         assertEquals(0f, l.postGainDb, 0f)
     }
@@ -79,11 +108,11 @@ class DspTest {
 
     @Test fun dynamiqueCoupeeEstNeutre() {
         // Android traite les bandes même « désactivées » : elles doivent être sans effet.
-        Dsp.mbc(DynamicsMode.OFF, false).forEach {
+        Dsp.mbc(EqState(), 0f).forEach {
             assertEquals(1f, it.ratio, 0f)
             assertEquals(0f, it.postGainDb, 0f)
         }
-        assertTrue(Dsp.mbc(DynamicsMode.OFF, true).all { it.ratio > 1f && it.releaseMs > 500f })
+        assertTrue(Dsp.mbc(EqState(normalizer = true), 0f).all { it.ratio > 1f && it.releaseMs > 500f })
     }
 
     @Test fun courbeBornee() {

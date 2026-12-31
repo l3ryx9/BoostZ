@@ -55,6 +55,8 @@ import app.boostz.audio.MAX_BASS_HZ
 import app.boostz.audio.MIN_BASS_HZ
 import app.boostz.audio.Profile
 import app.boostz.audio.SMART_PROFILES
+import app.boostz.audio.Spatial
+import app.boostz.audio.SpatialMode
 import app.boostz.money.Premium
 import app.boostz.tr
 import kotlin.math.roundToInt
@@ -133,10 +135,12 @@ private fun SurroundModule() {
     val st by EqEngine.status.collectAsStateWithLifecycle()
     val device by Devices.current.collectAsStateWithLifecycle()
     val ensureOn = rememberEnsureOn()
-    // Indisponible : non déclaré par l'appareil, ou refusé alors que le moteur est attaché.
-    val unavailable = !EqEngine.virtualizerDeclared || (s.enabled && st.attached && !st.virtualizer)
+    val on = s.virtualizer > 0
+    val known = s.enabled && st.attached
+    val noVirtualizer = !EqEngine.virtualizerDeclared || (known && !st.virtualizer)
 
-    if (unavailable) {
+    // Ni Virtualizer ni traitement par oreille : rien ne peut fonctionner, on le dit.
+    if (noVirtualizer && known && !st.dynamicsProcessing) {
         GlassCard {
             CardTitle(tr(K.ST_UNAVAILABLE))
             Spacer(Modifier.height(6.dp))
@@ -145,9 +149,21 @@ private fun SurroundModule() {
         return
     }
     GlassCard {
-        ToggleRow(tr(K.M_SURROUND), s.virtualizer > 0) {
+        ToggleRow(tr(K.M_SURROUND), on) {
             ensureOn()
-            EqEngine.setVirtualizer(if (it) 600 else 0)
+            EqEngine.setVirtualizer(if (it) 700 else 0)
+        }
+        Spacer(Modifier.height(12.dp))
+        ChoiceGrid(
+            listOf(
+                SpatialMode.MUSIC to tr(K.TY_MUSIC), SpatialMode.CONCERT to tr(K.SP_CONCERT),
+                SpatialMode.CINEMA to tr(K.SM_CINEMA), SpatialMode.GAME to tr(K.SM_GAMING)
+            ),
+            s.spatialMode
+        ) {
+            ensureOn()
+            EqEngine.setSpatialMode(it)
+            if (!on) EqEngine.setVirtualizer(700)
         }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             BigKnob(
@@ -155,7 +171,7 @@ private fun SurroundModule() {
                 icon = Icons.Filled.SurroundSound,
                 title = tr(K.INTENSITY),
                 valueText = "${s.virtualizer / 10} %",
-                active = s.enabled && s.virtualizer > 0,
+                active = s.enabled && on,
                 modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(0.68f)
             ) {
                 ensureOn()
@@ -163,7 +179,29 @@ private fun SurroundModule() {
             }
         }
         InfoRow(tr(K.DEV_CURRENT), deviceLabel(device.kind, device.name), if (device.isHeadphones) Lime else Warn)
+        if (noVirtualizer) {
+            Spacer(Modifier.height(8.dp))
+            Note(tr(K.SP_PARTIAL))
+        }
     }
+    GlassCard {
+        if (known && !st.dynamicsProcessing) {
+            Note(tr(K.NEEDS_DP), Warn)
+            Spacer(Modifier.height(10.dp))
+        }
+        ToggleRow(tr(K.SP_ROTATION), s.rotation, tr(K.SP_ROTATION_D)) {
+            ensureOn()
+            EqEngine.setRotation(it)
+        }
+        if (s.rotation) {
+            Spacer(Modifier.height(12.dp))
+            val range = Spatial.MAX_TURN_S - Spatial.MIN_TURN_S
+            SliderRow(
+                tr(K.SP_TURN), "${s.rotationSec} s", (s.rotationSec - Spatial.MIN_TURN_S) / range.toFloat()
+            ) { EqEngine.setRotationSec(Spatial.MIN_TURN_S + (it * range).roundToInt()) }
+        }
+    }
+    if (s.enabled) CompareCard()
     GlassCard { Note(tr(K.SURROUND_NOTE)) }
 }
 

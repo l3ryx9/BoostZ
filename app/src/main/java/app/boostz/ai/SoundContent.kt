@@ -1,7 +1,17 @@
 package app.boostz.ai
 
 /** Familles de sons que BoostZ sait distinguer (regroupement des 521 étiquettes de YAMNet). */
-enum class SoundType { VOICE, SINGING, ACOUSTIC, ROCK, URBAN, ELECTRONIC, POP, MUSIC, ACTION }
+enum class SoundType {
+    VOICE, SINGING, CLASSICAL, JAZZ, ACOUSTIC, ROCK, METAL, POP, HIPHOP, RNB, REGGAE, LATIN,
+    ELECTRONIC, AMBIENT, MUSIC, ACTION;
+
+    /** Musique « complète » (basse, batterie, voix) : un grave absent y est un vrai manque. */
+    val fullMix: Boolean
+        get() = when (this) {
+            ROCK, METAL, POP, HIPHOP, RNB, REGGAE, LATIN, ELECTRONIC, MUSIC -> true
+            else -> false
+        }
+}
 
 /** Ce que l'IA a entendu : part de chaque famille (somme = 1), de la plus forte à la plus faible. */
 data class SoundContent(val shares: List<Pair<SoundType, Float>>) {
@@ -31,40 +41,48 @@ class ContentReader(labels: List<String>) {
             4f to listOf("Vocal music", "A capella", "Opera", "Gospel music")
         ),
         group(
-            SoundType.ACOUSTIC, true,
+            SoundType.CLASSICAL, true,
             1.5f to listOf(
-                "Orchestra", "Bowed string instrument", "String section", "Violin, fiddle", "Cello", "Double bass",
-                "Piano", "Harpsichord", "Wind instrument, woodwind instrument", "Flute", "Clarinet", "Saxophone",
-                "Brass instrument", "Trumpet", "French horn", "Trombone", "Harp", "Acoustic guitar",
-                "Mallet percussion", "Accordion"
+                "Orchestra", "Bowed string instrument", "String section", "Violin, fiddle", "Cello", "Harpsichord",
+                "French horn", "Flute", "Clarinet", "Harp"
             ),
-            4f to listOf(
-                "Classical music", "Jazz", "Folk music", "Flamenco", "Bluegrass", "Country", "Swing music",
-                "Traditional music", "New-age music", "Blues"
-            )
+            4f to listOf("Classical music")
+        ),
+        group(
+            SoundType.JAZZ, true,
+            1.5f to listOf("Saxophone", "Brass instrument", "Trumpet", "Trombone", "Double bass", "Vibraphone"),
+            4f to listOf("Jazz", "Swing music", "Blues")
+        ),
+        group(
+            SoundType.ACOUSTIC, true,
+            1.5f to listOf("Acoustic guitar", "Piano", "Accordion", "Banjo", "Ukulele", "Mandolin", "Harmonica"),
+            4f to listOf("Folk music", "Flamenco", "Bluegrass", "Country", "Traditional music")
         ),
         group(
             SoundType.ROCK, true,
             2f to listOf("Electric guitar"),
-            4f to listOf(
-                "Rock music", "Heavy metal", "Punk rock", "Grunge", "Progressive rock", "Rock and roll", "Psychedelic rock"
-            )
+            4f to listOf("Rock music", "Grunge", "Progressive rock", "Rock and roll", "Psychedelic rock")
         ),
+        group(SoundType.METAL, true, 5f to listOf("Heavy metal", "Punk rock"), 2f to listOf("Distortion")),
+        group(SoundType.POP, true, 4f to listOf("Pop music", "Disco", "Dance music")),
         group(
-            SoundType.URBAN, true,
+            SoundType.HIPHOP, true,
             1f to listOf("Drum machine"),
             3f to listOf("Rapping", "Beatboxing", "Scratching (performance technique)"),
-            4f to listOf("Hip hop music", "Rhythm and blues", "Soul music", "Reggae", "Funk", "Afrobeat")
+            4f to listOf("Hip hop music")
         ),
+        group(SoundType.RNB, true, 4f to listOf("Rhythm and blues", "Soul music", "Funk")),
+        group(SoundType.REGGAE, true, 4f to listOf("Reggae", "Ska", "Afrobeat")),
+        group(SoundType.LATIN, true, 4f to listOf("Music of Latin America", "Salsa music")),
         group(
             SoundType.ELECTRONIC, true,
             1f to listOf("Synthesizer"),
             4f to listOf(
                 "Electronic music", "House music", "Techno", "Dubstep", "Drum and bass", "Electronica",
-                "Electronic dance music", "Trance music", "Ambient music"
+                "Electronic dance music", "Trance music"
             )
         ),
-        group(SoundType.POP, true, 4f to listOf("Pop music", "Disco", "Dance music", "Music of Latin America", "Salsa music")),
+        group(SoundType.AMBIENT, true, 4f to listOf("Ambient music", "New-age music", "Lullaby")),
         group(
             SoundType.ACTION, false,
             1.5f to listOf(
@@ -80,7 +98,16 @@ class ContentReader(labels: List<String>) {
         val out = FloatArray(SoundType.entries.size)
         val m = scores[music]
         for (g in groups) {
-            val evidence = minOf(1f, g.items.maxOf { (i, gain) -> scores[i] * gain })
+            // Plusieurs indices nets se renforcent (techno + house + électronique) ; les traces
+            // faibles ne s'additionnent pas, sinon le bruit finirait par compter.
+            var best = 0f
+            var doubt = 1f
+            for ((i, gain) in g.items) {
+                val e = minOf(1f, scores[i] * gain)
+                best = maxOf(best, e)
+                if (e >= CLEAR_HINT) doubt *= 1f - e
+            }
+            val evidence = maxOf(best, 1f - doubt)
             // Un genre musical ne compte que si le réseau entend bien de la musique.
             out[g.type.ordinal] = if (g.music) evidence * m else evidence
         }
@@ -91,6 +118,7 @@ class ContentReader(labels: List<String>) {
     companion object {
         private const val GENERIC = 0.22f
         private const val MIN_EVIDENCE = 0.12f
+        private const val CLEAR_HINT = 0.1f
 
         fun content(weights: FloatArray): SoundContent {
             // Au carré : la famille dominante ressort, les indices faibles s'effacent.
@@ -104,18 +132,55 @@ class ContentReader(labels: List<String>) {
     }
 }
 
-/** Lisse les analyses successives : le son ne change pas à chaque seconde. */
-class ContentSmoother {
-    private var state: FloatArray? = null
+/**
+ * Moyenne d'un morceau. Les premières écoutes comptent autant les unes que les autres, puis la
+ * moyenne devient glissante : un passage isolé ne change pas le réglage, une vraie transition si.
+ */
+class SongAverage {
+    var weights: FloatArray? = null
+        private set
+    var tone: FloatArray? = null
+        private set
+    var count = 0
+        private set
 
-    fun add(weights: FloatArray): FloatArray {
-        val old = state
-        val next = if (old == null) weights.copyOf() else FloatArray(weights.size) { old[it] * 0.55f + weights[it] * 0.45f }
-        state = next
-        return next
+    /**
+     * Ce que l'on sait du morceau. Un style discret mais présent à chaque écoute finit par
+     * l'emporter sur « musique » en général : plus on écoute, plus on peut être précis.
+     */
+    val content: SoundContent?
+        get() {
+            val w = weights?.copyOf() ?: return null
+            w[SoundType.MUSIC.ordinal] *= maxOf(0.65f, 1f - 0.1f * (count - 1))
+            return ContentReader.content(w)
+        }
+    private var surprises = 0
+
+    fun add(newWeights: FloatArray?, newTone: FloatArray?) {
+        if (newWeights == null) return
+        if (weights != null) {
+            // Deux écoutes de suite d'une autre famille, sans titre pour le signaler : autre morceau.
+            val same = content?.main == ContentReader.content(newWeights).main
+            surprises = if (same) 0 else surprises + 1
+            if (surprises >= 2 && count >= 3) reset()
+        }
+        count++
+        val k = maxOf(1f / count, SLIDING)
+        weights = mix(weights, newWeights, k)
+        if (newTone != null) tone = mix(tone, newTone, k)
     }
 
     fun reset() {
-        state = null
+        weights = null
+        tone = null
+        count = 0
+        surprises = 0
+    }
+
+    private fun mix(old: FloatArray?, new: FloatArray, k: Float): FloatArray =
+        if (old == null) new.copyOf() else FloatArray(new.size) { old[it] * (1f - k) + new[it] * k }
+
+    private companion object {
+        const val SLIDING = 0.2f
     }
 }

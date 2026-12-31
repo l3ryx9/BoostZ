@@ -5,8 +5,8 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
     inputs:
-      premium_preview:
-        description: "APK de test : Premium débloqué sans achat (ne pas publier)"
+      commercial:
+        description: "Version commerciale : Premium payant et publicités (sinon tout est ouvert)"
         type: boolean
         default: false
 
@@ -72,16 +72,19 @@ jobs:
           ORG_GRADLE_PROJECT_ADMOB_INTERSTITIAL_ID: ${{ secrets.ADMOB_INTERSTITIAL_ID }}
           ORG_GRADLE_PROJECT_ADMOB_REWARDED_ID: ${{ secrets.ADMOB_REWARDED_ID }}
           ORG_GRADLE_PROJECT_PLAY_LICENSE_KEY: ${{ secrets.PLAY_LICENSE_KEY }}
-          ORG_GRADLE_PROJECT_BOOSTZ_PREMIUM_PREVIEW: ${{ inputs.premium_preview == true }}
         run: |
           set -o pipefail
+          # Un secret absent arrive vide : on l'ignore, pour garder la valeur de gradle.properties.
+          for v in ${!ORG_GRADLE_PROJECT_@}; do if [ -z "${!v}" ]; then unset "$v"; fi; done
+          ACCESS=""
+          if [ "${{ inputs.commercial }}" = "true" ]; then ACCESS="-PBOOSTZ_FREE_ACCESS=false"; fi
           TASKS="testReleaseUnitTest assembleRelease"
           # Fichier .aab pour la Play Console : seulement avec une clé stable.
           if [ "$STABLE_KEY" = "true" ]; then TASKS="$TASKS bundleRelease"; fi
-          gradle $TASKS --no-daemon 2>&1 | tee build.log
+          gradle $TASKS $ACCESS --no-daemon 2>&1 | tee build.log
 
       - name: Fichier pour la Play Console (.aab)
-        if: env.STABLE_KEY == 'true' && inputs.premium_preview != true
+        if: env.STABLE_KEY == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: BoostZ-play-store-aab
@@ -107,7 +110,7 @@ jobs:
           VERSION="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)"
           TAG="v${VERSION}-build${GITHUB_RUN_NUMBER}"
           APK="BoostZ-${TAG}.apk"
-          if [ "${{ inputs.premium_preview }}" = "true" ]; then APK="BoostZ-${TAG}-TEST-PREMIUM.apk"; fi
+          if [ "${{ inputs.commercial }}" = "true" ]; then APK="BoostZ-${TAG}-commercial.apk"; fi
           cp app/build/outputs/apk/release/app-release.apk "$APK"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
@@ -118,7 +121,6 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: BoostZ ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          prerelease: ${{ inputs.premium_preview == true }}
           files: ${{ steps.meta.outputs.apk }}
           body: |
             APK release de BoostZ, compilé automatiquement depuis le commit ${{ github.sha }}.

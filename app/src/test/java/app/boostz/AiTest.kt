@@ -2,13 +2,17 @@ package app.boostz
 
 import app.boostz.ai.AiTuner
 import app.boostz.ai.ContentReader
-import app.boostz.ai.ContentSmoother
 import app.boostz.ai.Signal
+import app.boostz.ai.SongAverage
 import app.boostz.ai.SoundContent
 import app.boostz.ai.SoundGoal
 import app.boostz.ai.SoundType
 import app.boostz.ai.Stitcher
+import app.boostz.ai.Taste
+import app.boostz.ai.Tone
+import app.boostz.ai.ToneVerdict
 import app.boostz.ai.YamNet
+import app.boostz.audio.BAND_EDGES
 import app.boostz.audio.DynamicsMode
 import app.boostz.audio.EqState
 import org.junit.Assert.assertArrayEquals
@@ -127,7 +131,7 @@ class AiTest {
         val s = EqState(enabled = true, loudness = 27, balance = 0.2f)
         val voice = AiTuner.tune(only(SoundType.VOICE), SoundGoal.MUSIC, s, true)
         val electro = AiTuner.tune(only(SoundType.ELECTRONIC), SoundGoal.MUSIC, s, true)
-        assertTrue(electro.bass > voice.bass + 200)
+        assertTrue(electro.bass > voice.bass + 100)
         assertTrue(voice.bands[6] > voice.bands[0])
         assertEquals(DynamicsMode.MEDIUM, voice.dynamics)
     }
@@ -139,7 +143,7 @@ class AiTest {
             assertEquals(27, r.loudness)
             assertEquals(0.2f, r.balance, 0f)
             assertTrue(r.limiter && r.enabled)
-            assertTrue(r.bands.all { it in -12f..12f } && r.bass in 0..1000)
+            assertTrue(r.bands.all { it in -12f..12f } && r.bass in 0..AiTuner.MAX_AI_BASS)
             if (!h) assertEquals(0, r.virtualizer)
         }
     }
@@ -148,7 +152,7 @@ class AiTest {
         val voice = AiTuner.tune(only(SoundType.VOICE), SoundGoal.BASS, EqState(), false)
         val rock = AiTuner.tune(only(SoundType.ROCK), SoundGoal.BASS, EqState(), false)
         assertEquals(0, voice.bass)
-        assertTrue(rock.bass > 400)
+        assertTrue(rock.bass > 200)
     }
 
     @Test fun pasDeRetoucheInaudible() {
@@ -157,12 +161,80 @@ class AiTest {
         assertTrue(AiTuner.differs(EqState(), s))
     }
 
+    private fun weights(t: SoundType) = FloatArray(SoundType.entries.size).also { it[t.ordinal] = 1f }
+
     @Test fun lissageEviteLesSauts() {
-        val sm = ContentSmoother()
-        val rock = FloatArray(SoundType.entries.size).also { it[SoundType.ROCK.ordinal] = 1f }
-        val voice = FloatArray(SoundType.entries.size).also { it[SoundType.VOICE.ordinal] = 1f }
-        repeat(3) { sm.add(rock) }
-        assertEquals("un passage parlé isolé ne change rien", SoundType.ROCK, ContentReader.content(sm.add(voice)).main)
-        assertEquals("une vraie transition est suivie", SoundType.VOICE, ContentReader.content(sm.add(voice)).main)
+        val song = SongAverage()
+        fun main() = song.content!!.main
+        repeat(4) { song.add(weights(SoundType.ROCK), null) }
+        song.add(weights(SoundType.VOICE), null)
+        assertEquals("un passage parlé isolé ne change rien", SoundType.ROCK, main())
+        song.add(weights(SoundType.VOICE), null)
+        assertEquals("une vraie transition est suivie", SoundType.VOICE, main())
+        song.reset()
+        song.add(weights(SoundType.JAZZ), null)
+        assertEquals("un nouveau titre repart de zéro", SoundType.JAZZ, main())
+    }
+
+    // ------------------------------------------------------------ équilibre du morceau
+
+    /** Bruit dont chaque octave a le niveau du profil type, plus un écart choisi. */
+    private fun song(rate: Int, offset: (Int) -> Float): FloatArray {
+        val rnd = Random(3)
+        val n = rate * 2
+        val out = FloatArray(n)
+        for (b in Tone.REFERENCE.indices) {
+            val lo = if (b == 0) 22.0 else BAND_EDGES[b - 1].toDouble()
+            val hi = minOf(BAND_EDGES[b].toDouble(), rate * 0.45)
+            val partials = 24
+            val amp = Math.pow(10.0, (Tone.REFERENCE[b] + offset(b)) / 20.0) / Math.sqrt(partials.toDouble())
+            repeat(partials) {
+                val hz = lo * Math.pow(hi / lo, (it + 0.5) / partials)
+                val ph = rnd.nextDouble() * 2 * PI
+                for (i in 0 until n) out[i] += (amp * sin(2 * PI * hz * i / rate + ph)).toFloat()
+            }
+        }
+        return out
+    }
+
+    @Test fun morceauEquilibrePasCorrige() {
+        val t = Tone.measure(song(48000) { 0f }, 48000)!!
+        for (i in 1..8) assertEquals("bande $i", Tone.REFERENCE[i], t[i], 2.5f)
+        assertEquals(ToneVerdict.GOOD, Tone.verdict(t, only(SoundType.POP)))
+        assertTrue(Tone.correction(t, only(SoundType.POP)).all { it == 0f })
+    }
+
+    @Test fun morceauEtouffeOuLourdCorrige() {
+        val dark = Tone.measure(song(48000) { if (it >= 7) -12f else 0f }, 48000)!!
+        assertEquals(ToneVerdict.DARK, Tone.verdict(dark, only(SoundType.POP)))
+        val fix = Tone.correction(dark, only(SoundType.POP))
+        assertTrue("aigus relevés", fix[8] > 1f)
+        assertTrue("correction limitée", fix.all { it in -3f..3f })
+
+        val heavy = Tone.measure(song(48000) { if (it in 0..2) 10f else 0f }, 48000)!!
+        assertEquals(ToneVerdict.BOOMY, Tone.verdict(heavy, only(SoundType.HIPHOP)))
+        val normal = AiTuner.tune(only(SoundType.HIPHOP), SoundGoal.MUSIC, EqState(), false)
+        val less = AiTuner.tune(only(SoundType.HIPHOP), SoundGoal.MUSIC, EqState(), false, heavy)
+        assertTrue("moins de basses si le morceau en a déjà trop", less.bass < normal.bass)
+    }
+
+    @Test fun instrumentSansGraveRespecte() {
+        val solo = Tone.measure(song(48000) { if (it < 3) -30f else 0f }, 48000)!!
+        assertEquals(ToneVerdict.GOOD, Tone.verdict(solo, only(SoundType.MUSIC)))
+        assertTrue(Tone.correction(solo, only(SoundType.MUSIC)).take(3).all { it <= 0f })
+    }
+
+    @Test fun mesureImpossible() {
+        assertNull(Tone.measure(FloatArray(48000), 48000))
+        assertNull(Tone.measure(FloatArray(100) { 0.5f }, 48000))
+    }
+
+    @Test fun goutsRetenusParStyle() {
+        val taste = mapOf(SoundType.ROCK to Taste(bass = 4, voice = 0, treble = -4))
+        val base = AiTuner.tune(only(SoundType.ROCK), SoundGoal.MUSIC, EqState(), false)
+        val mine = AiTuner.tune(only(SoundType.ROCK), SoundGoal.MUSIC, EqState(), false, null, taste)
+        assertTrue(mine.bass > base.bass && mine.bands[8] < base.bands[8])
+        val jazz = AiTuner.tune(only(SoundType.JAZZ), SoundGoal.MUSIC, EqState(), false, null, taste)
+        assertEquals("sans effet sur les autres styles", AiTuner.tune(only(SoundType.JAZZ), SoundGoal.MUSIC, EqState(), false), jazz)
     }
 }

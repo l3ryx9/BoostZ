@@ -1,4 +1,4 @@
-# Documentation technique : BoostZ 2.2
+# Documentation technique : BoostZ 2.3
 
 ## 1. Organisation
 
@@ -14,8 +14,9 @@ app/src/main/java/app/boostz/
     Analyzer.kt         Visualizer : affichage (FFT) et écoute continue pour l'IA
     Spectrum.kt         FFT Android vers 32 bandes
     SmartSound.kt       8 profils prédéfinis
+    Spatial.kt          Son 3D : ambiances et rotation (calculs)
   ai/                   BoostZ AI Sound : réseau de neurones, capture, réglages
-  hearing/              Indice d'écoute, alertes, pauses, calibration (extension)
+  hearing/              Indice d'écoute, avertissements, pauses, calibration (extension)
   money/                Premium.kt (Play Billing), Ads.kt (AdMob + UMP), PurchaseVerifier.kt
   service/              Service de premier plan, démarrage, sessions des lecteurs
   ui/                   Écrans Compose
@@ -27,35 +28,31 @@ app/src/test/           Tests unitaires, lancés à chaque build GitHub
 Android 9 et plus (`DynamicsProcessing`) :
 
 ```
-gain d'entrée -> moteur de basses (4 bandes) -> compresseur (3 bandes)
-              -> égaliseur (10 bandes) -> limiteur par canal
+gain d'entrée -> moteur de basses (4 bandes) -> compresseur (3 bandes, dont protection des basses)
+              -> égaliseur + son 3D (10 bandes par oreille) -> limiteur par canal
 ```
 
 Autres effets : `PresetReverb`, `Virtualizer`. Sur Android 6 à 8.1, ou si l'appareil refuse `DynamicsProcessing`, repli sur `Equalizer`, `BassBoost` et `LoudnessEnhancer` : sans compresseur, normaliseur, limiteur, équilibre ni stéréo large.
 
-### Pourquoi le limiteur « propre » est à -8 dB
+### +30 dB sur les deux molettes
 
-Le code source d'Android (`DPFrequency.cpp`) montre que le limiteur :
+Le code source d'Android (`DPFrequency.cpp`) montre que le limiteur mesure l'énergie moyenne d'un bloc, pas les crêtes, et applique son `postGain` après la limitation, sans écrêtage contrôlé. BoostZ place donc le gain **avant** le limiteur.
 
-- mesure l'énergie moyenne d'un bloc, pas les crêtes ;
-- applique le `postGain` après la limitation, sans écrêtage contrôlé.
+Un son numérique ne peut pas dépasser un niveau maximal. La molette affiche le gain demandé ; le gain obtenu dépend de la musique. Simulation de l'algorithme d'Android sur 5 morceaux réels déjà forts (-14 dBFS). Ce n'est pas une mesure sur téléphone :
 
-L'ancien réglage (gain après limiteur) saturait donc forcément. Résultats d'une simulation de cet algorithme, sur un signal de synthèse imitant une musique (ce n'est pas une mesure sur téléphone) :
+| Volume / basses | Niveau global | Graves | Reste de la musique | Échantillons écrêtés |
+|---|---|---|---|---|
+| 0 / +30 dB | +4,3 dB | +5,8 dB | -0,8 dB | 0,4 % |
+| +15 / +15 dB | +4,6 dB | +5,3 dB | +4,3 dB | 0,4 % |
+| +30 / 0 dB | +7,6 dB | +6,4 dB | +9,9 dB | 6,4 % |
+| +30 / +30 dB | +7,1 dB | +8,3 dB | +4,8 dB | 3,0 % |
 
-| Réglage | Source | Échantillons écrêtés | Gain réel |
-|---|---|---|---|
-| Origine, +15 dB | forte (-14 dBFS) | 36 % | +11,4 dB |
-| Origine, +30 dB | forte (-14 dBFS) | 87 % | +13,6 dB |
-| **Propre, +15 dB** | forte (-14 dBFS) | **0,16 %** | +5,4 dB |
-| Origine, +15 dB | faible (-24 dBFS) | 0,5 % | +15,0 dB |
-| Origine, +30 dB | faible (-24 dBFS) | 60 % | +22,6 dB |
-| **Propre, +15 dB** | faible (-24 dBFS) | **0 %** | +13,6 dB |
+Sur une musique enregistrée bas (-24 dBFS), +30 dB donnent environ +17 dB réels.
 
-Compromis : le mode propre est moins fort sur une musique déjà forte. L'utilisateur retrouve le comportement d'origine en désactivant « Boost propre ».
-
-**Changer les valeurs par défaut** : dans `Models.kt`, `Settings.highBoost = true` (plage +30 dB d'office) et `EqState.cleanBoost = false` (boost d'origine). Pensez aussi aux valeurs de repli de `settingsFromJson` et `eqStateFromJson`.
-
-Sans boost, le seuil remonte à -2 dB : le limiteur est alors transparent.
+- **Seuil du limiteur** (`Dsp.cleanThreshold`) : -2 dB sans boost, -7 dB jusqu'à +15 dB, puis il remonte à -4 dB à +30 dB pour que la molette continue de monter. C'est ce qui explique les 6 % d'écrêtage tout en haut.
+- **Protection des basses** (`Dsp.mbc`, bande sous 160 Hz) : sans elle, +30 dB de basses feraient baisser le reste de la musique de 7 à 14 dB.
+- « Boost propre » désactivé (Égaliseur) : gain après le limiteur, plus fort mais nettement saturé.
+- Android 6 à 8.1 : pas de limiteur, et le gain réel des basses dépend des effets du téléphone.
 
 ### Avant / Après
 
@@ -64,6 +61,16 @@ Sans boost, le seuil remonte à -2 dB : le limiteur est alors transparent.
 ### Compresseur « désactivé »
 
 Android traite les bandes du compresseur même marquées comme désactivées. BoostZ envoie donc des valeurs neutres (ratio 1:1, gain nul).
+
+### Son 3D
+
+Trois couches (`Spatial.kt`) :
+
+1. L'effet `Virtualizer` d'Android, s'il existe : c'est lui qui élargit vraiment, en mélangeant les canaux. Rendu binaural au casque, transaural sur haut-parleurs.
+2. Un timbre différent pour chaque oreille au-dessus de 350 Hz, selon l'ambiance (Musique, Concert, Cinéma, Jeu). Les graves restent centrés.
+3. La **rotation 8D**, en option : la source tourne en 6 à 30 s. L'oreille opposée perd 2 dB dans le grave et jusqu'à 16 dB dans l'aigu, comme avec une vraie tête. Un pas toutes les 100 ms, seulement si du son joue.
+
+Limite : Android ne permet pas à une application de décaler le son d'une oreille à l'autre dans le temps ni d'appliquer une mesure de tête (HRTF) au son des autres applications. Les couches 2 et 3 exigent Android 9.
 
 ## 3. Effets sur les autres applications
 
@@ -102,6 +109,16 @@ Android ne raccorde la réverbération qu'aux lecteurs qui s'annoncent. En mode 
 
 ## 4. Protection auditive
 
+### Avertissement « trop fort »
+
+`BoostWarning` avertit une fois par palier : volume au-dessus de +15 dB ou basses au-dessus de +20 dB (orange), volume à +24 dB ou basses à +27 dB (rouge). Il faut redescendre de 3 dB sous le palier pour être averti de nouveau.
+
+- BoostZ à l'écran : une fenêtre descend du haut, avec « Baisser » (+15 dB de volume et +20 dB de basses au maximum) et « OK ». Elle disparaît après 12 s.
+- BoostZ en arrière-plan : notification prioritaire avec le même bouton. Android peut la rendre discrète si l'utilisateur a changé ses réglages, et rien ne s'affiche sans l'autorisation de notification.
+- Les alertes d'écoute et les pauses utilisent le même affichage. Tout se coupe dans Studio > Protection auditive.
+
+### Indice d'écoute
+
 L'indice (0 à 100) combine volume système, boost et niveau numérique. **Ce n'est pas une mesure en dB SPL.** Il est volontairement prudent : le signal analysé peut relever l'estimation, jamais l'abaisser.
 
 - Fonctionne sans autorisation et en Bluetooth. Notifications réservées aux casques et sorties Bluetooth.
@@ -121,20 +138,27 @@ Visualizer (son joué, jamais le micro)
   -> Stitcher   : met bout à bout les captures de 21 ms pour refaire 1 s de son continu
   -> Signal     : conversion en 16 kHz, niveau normalisé
   -> YamNet     : réseau de neurones (28 couches, calcul 8 bits, Kotlin pur)
-  -> ContentReader : 521 étiquettes regroupées en 9 familles
-  -> AiTuner    : mélange des réglages selon les parts de chaque famille
+  -> ContentReader : étiquettes regroupées en 16 familles
+  -> SongAverage   : moyenne du morceau, remise à zéro au titre suivant
+  -> Tone          : équilibre mesuré du morceau, par octave
+  -> AiTuner       : style + correction du morceau + priorité + goûts retenus
 ```
 
-- **Ce que fait l'IA, ce qu'elle ne fait pas.** Le réseau reconnaît le contenu. Les réglages associés à chaque famille sont choisis à la main (`AiTuner.TARGETS`) : c'est là qu'on ajuste le rendu. Le volume, l'équilibre et le limiteur ne sont jamais modifiés.
+- **Ce que fait l'IA, ce qu'elle ne fait pas.** Le réseau reconnaît le contenu. Les réglages associés à chaque famille sont choisis à la main (`AiTuner.TARGETS`) : c'est là qu'on ajuste le rendu. Le volume, l'équilibre et le limiteur ne sont jamais modifiés, et l'IA ne dépasse pas +15 dB de basses.
+- **Correction du morceau** : l'équilibre mesuré est comparé à un profil type (médiane de 9 musiques libres). Au-delà de 3 dB d'écart, l'IA corrige d'un tiers environ, 3 dB au plus par bande. Un morceau aux graves déjà forts reçoit moins de basses ; un instrument seul sans grave n'est pas « corrigé ». D'après le code d'Android, l'analyseur est placé avant les effets : l'IA mesure l'original, pas son propre réglage.
+- **Goûts** : trois réglages (basses, voix, aigus) retenus pour chaque famille, sur le téléphone uniquement.
+- **3D** : l'IA choisit l'ambiance (Concert pour le classique et le jazz, Jeu pour l'action), au casque seulement.
 - **Sans bibliothèque native** : `assets/yamnet.bin` (3,8 Mo) est lu par `YamNet.kt`. Rien à mettre à jour pour les nouvelles architectures Android. Conversion reproductible avec `tools/export_yamnet.py`.
 - **Volume faible** : si la capture est trop basse pour 8 bits, l'analyseur passe dans le mode amplifié d'Android et recommence.
-- **IA automatique** : 1 seconde d'écoute toutes les 12 secondes, seulement si du son joue et que le moteur est allumé. Les analyses sont lissées pour éviter les sauts. Toute modification manuelle du son la désactive.
+- **IA automatique** : quatre écoutes d'une seconde rapprochées au début d'un morceau, puis une toutes les 12 secondes, seulement si du son joue et que le moteur est allumé. Un nouveau titre relance l'analyse aussitôt si l'accès au titre est autorisé ; sinon, deux écoutes différentes de suite suffisent. Toute modification manuelle du son la désactive.
 - **Arrière-plan** : Android vérifie l'autorisation à l'ouverture de l'analyseur. Il faut donc l'activer avec BoostZ à l'écran ; il est ensuite gardé ouvert. Ce comportement est à confirmer sur téléphone, car il peut varier selon le fabricant.
 - **Doute** : si aucun genre ne ressort, l'IA répond « Musique » et applique un réglage doux.
 
 Pour aller plus loin : remplacer `AiTuner.TARGETS` par un petit modèle entraîné sur les préférences d'auditeurs (il faut collecter ces données avec leur accord).
 
 ## 7. Monétisation
+
+> **Actuellement désactivée.** `BOOSTZ_FREE_ACCESS=true` (valeur par défaut) ouvre tout, ne démarre ni les achats ni les publicités et masque les écrans Premium. Le code reste en place : pour la version commerciale, mettez `BOOSTZ_FREE_ACCESS=false` dans `gradle.properties` ou cochez « Version commerciale » dans Actions. Si vous publiez la version ouverte, retirez d'abord AdMob du manifeste et du script Gradle : son autorisation d'identifiant publicitaire resterait déclarée.
 
 ### Premium
 - Produit intégré (non-abonnement) à créer dans la Play Console : **`boostz_premium_lifetime`**, 3,99 € en France, prix par pays gérés par Google.

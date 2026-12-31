@@ -1,18 +1,17 @@
 <img width="1080" height="2097" alt="104241" src="https://github.com/user-attachments/assets/d1fa0d93-2c3b-47a1-a1bc-79d5bbb1c362" />
 <img width="1080" height="2038" alt="104239" src="https://github.com/user-attachments/assets/ffd5a540-fe32-45a3-a1e8-6e5efd6989c0" />
-# BoostZ 2.2
+# BoostZ 2.3
 
 Booster de volume et de basses, égaliseur et studio audio pour Android (Kotlin + Jetpack Compose), thème noir, vert fluorescent et turquoise.
 
-## Fonctions
+## Fonctions (tout est ouvert, sans Premium ni publicité)
 
-**Gratuit**
-- Volume Booster (0 à +15 dB, +30 dB sur activation), Bass Booster, égaliseur 10 bandes, préréglages.
-- Basses / aigus, équilibre G/D, réverbération, stéréo large, clarté, limiteur anti-saturation.
-- BoostZ Hearing Protection : indice d'écoute, alertes, rappels de pause.
-- Analyseur de spectre 32 bandes, un profil personnalisé, comparaison Avant / Après.
-
-**Premium (achat unique)** : **BoostZ AI Sound** (réseau de neurones embarqué qui reconnaît voix, musique, jeux et adapte le son), Smart Sound, surround virtuel 3D, Bass Engine Pro, contrôle dynamique et normaliseur, profils par casque, profils illimités, aucune publicité.
+- **Accueil** : deux gros boutons, Volume et Bass Booster, de 0 à +30 dB chacun. Aucun défilement.
+- **Avertissement** automatique quand l'amplification ou l'écoute devient trop forte, dans l'application ou en notification.
+- **BoostZ AI Sound** : réseau de neurones embarqué, 16 familles de sons, correction propre à chaque morceau, goûts retenus par style.
+- **Son 3D** : 4 ambiances et rotation 8D, plus l'effet d'Android quand il existe.
+- Égaliseur 10 bandes, préréglages, tonalité, équilibre, réverbération, limiteur, Avant / Après.
+- Smart Sound, Bass Engine Pro, contrôle dynamique et normaliseur, profils par casque et profils illimités, spectre 32 bandes, protection auditive.
 
 **8 langues** : anglais (par défaut), français, allemand, espagnol, portugais, italien, russe, chinois.
 
@@ -24,7 +23,7 @@ Booster de volume et de basses, égaliseur et studio audio pour Android (Kotlin 
 
 1. Poussez ce dossier sur votre dépôt GitHub (branche `main`).
 2. L'onglet **Actions** lance les tests puis la compilation, et publie l'APK dans **Releases**.
-3. Pour essayer les modules Premium sans achat : **Actions > Build & Release APK > Run workflow**, cochez « APK de test ». Ne publiez jamais cet APK.
+3. Pour obtenir plus tard la version commerciale (Premium payant et publicités) : **Actions > Build & Release APK > Run workflow**, cochez « Version commerciale ».
 
 ## Vérifier la compatibilité (sans PC)
 

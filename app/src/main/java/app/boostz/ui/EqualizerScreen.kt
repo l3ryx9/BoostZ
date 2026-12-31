@@ -30,15 +30,10 @@ import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,9 +74,7 @@ private const val CUSTOM_ID = "__custom__"
 @Composable
 fun EqualizerScreen() {
     val s by EqEngine.state.collectAsStateWithLifecycle()
-    val settings by EqEngine.settings.collectAsStateWithLifecycle()
     val status by EqEngine.status.collectAsStateWithLifecycle()
-    var confirmHigh by remember { mutableStateOf(false) }
     val ensureOn = rememberEnsureOn()
 
     Column(
@@ -129,6 +122,8 @@ fun EqualizerScreen() {
                 Spacer(Modifier.height(8.dp))
             }
         }
+
+        if (s.enabled) CompareCard()
 
         // ------------------------------------------------ Effets audio
         GlassCard(corner = 30, pad = 12) {
@@ -196,27 +191,12 @@ fun EqualizerScreen() {
             Spacer(Modifier.height(12.dp))
             if (s.limiter) {
                 ToggleRow(tr(K.CLEAN), s.cleanBoost, tr(K.CLEAN_D)) { EqEngine.setCleanBoost(it) }
-                Spacer(Modifier.height(12.dp))
-            }
-            ToggleRow(tr(K.HIGH), settings.highBoost, tr(K.HIGH_D)) {
-                if (it) confirmHigh = true else EqEngine.setHighBoost(false)
             }
         }
 
         Spacer(Modifier.height(4.dp))
     }
 
-    if (confirmHigh) {
-        AlertDialog(
-            onDismissRequest = { confirmHigh = false },
-            title = { Text(tr(K.HIGH)) },
-            text = { Text(tr(K.HIGH_D)) },
-            confirmButton = {
-                TextButton(onClick = { confirmHigh = false; EqEngine.setHighBoost(true) }) { Text(tr(K.OK)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmHigh = false }) { Text(tr(K.CANCEL)) } }
-        )
-    }
 }
 
 private val REVERB_KEYS = listOf(

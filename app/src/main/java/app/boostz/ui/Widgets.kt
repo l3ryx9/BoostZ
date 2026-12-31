@@ -293,34 +293,6 @@ fun ChipButton(
     }
 }
 
-/** Onde verticale symétrique (décor des côtés), animée par le son quand c'est possible. */
-@Composable
-fun WaveBars(levels: List<Float>, active: Boolean, modifier: Modifier = Modifier) {
-    val shape = floatArrayOf(0.15f, 0.25f, 0.4f, 0.3f, 0.6f, 0.45f, 0.85f, 0.55f, 1f, 0.6f, 0.8f, 0.4f, 0.55f, 0.3f, 0.2f, 0.12f)
-    Canvas(modifier) {
-        val n = shape.size
-        val step = size.width / n
-        val cy = size.height / 2f
-        val sum = levels.sum()
-        for (i in 0 until n) {
-            val live = if (levels.isNotEmpty() && sum > 0.05f) levels[i % levels.size] else 0.55f
-            val h = (shape[i] * (0.35f + 0.65f * live)) * size.height * 0.5f
-            val x = step * i + step / 2f
-            drawLine(
-                brush = Brush.verticalGradient(
-                    listOf(Color.Transparent, Lime.copy(alpha = if (active) 0.95f else 0.35f), Color.Transparent),
-                    startY = cy - h,
-                    endY = cy + h
-                ),
-                start = Offset(x, cy - h),
-                end = Offset(x, cy + h),
-                strokeWidth = step * 0.42f,
-                cap = StrokeCap.Round
-            )
-        }
-    }
-}
-
 /** Petites barres de niveau (carte « En lecture »). */
 @Composable
 fun MiniBars(levels: List<Float>, modifier: Modifier = Modifier) {
